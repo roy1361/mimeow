@@ -1,0 +1,943 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>MiMeow</title>
+<style>
+  * { cursor: none !important; }
+  body { margin: 0; height: 100vh; overflow: hidden; background: #f3ede4; font: 15px -apple-system, sans-serif; color: #4a4346; }
+  canvas { position: fixed; inset: 0; pointer-events: none; }
+  #bar { position: fixed; left: 28px; bottom: 26px; right: 28px; display: flex; flex-wrap: wrap; gap: 14px 26px; }
+  #moves { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+  #coats { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+  #coats button { font-size: 13px; padding: 6px 10px 9px; min-width: 92px; display: grid; justify-items: center; gap: 3px; }
+  #coats button[aria-pressed=true] { background: #fff; box-shadow: 0 0 0 2px #857f84; }
+  button { font: inherit; color: inherit; background: #fffaf3; border: 0; border-radius: 9px; padding: 8px 13px; }
+  button:hover { background: #e6dace; }
+  #bar label { display: flex; gap: 9px; align-items: center; }
+  .app, .app body { background: transparent; }
+  .app #bar { display: none; }
+  .app canvas { inset: auto; left: 0; top: 0; will-change: transform; }
+  #view { z-index: 4; }
+  #view.inside { z-index: 2; }                    /* between the back and the front of the bed */
+  .bedback { z-index: 1; } .bedfront { z-index: 3; }
+  .app .bedback, .app .bedfront { will-change: auto; }
+  input { accent-color: #857f84; }
+</style>
+<div id="bar">
+  <div id="coats"></div>
+  <div id="moves"></div>
+  <label>Size <input id="size" type="range" min="0.6" max="3" step="0.1" value="1.2"></label>
+  <label><input id="bones" type="checkbox"> Show bones</label>
+</div>
+<canvas id="view"></canvas>
+<script>
+"use strict";
+const APP = !!window.MIMEOW_APP;                                  // true inside the Mac app, false in the browser
+if (APP) document.documentElement.classList.add("app");
+// ---------- Things that are fun to change ----------
+const SETTINGS = {
+  follow: 16,        // how tightly the cat sticks to the mouse (higher = faster)
+  turn: 9,           // how fast it turns
+  pawTip: 3.5,       // roundness of the paws: 1.5 = pointed, 4.5 = thick and round
+  legLength: 0,      // 0 = very short legs, 6 = long legs
+  legSpeed: 24,      // the fastest the legs can go
+  distance: 24,      // the pointer dot sits this far in front of the cat
+  sitAfter: 4,       // seconds without movement
+  sleepAfter: 9,
+  homeAfter: 20,     // then it walks to its bed
+  outline: 3.6,      // white sticker border
+};
+// ---------- Coats ----------
+// back patches: [place hip->chest 0..1, angle around body, length, width, colour]
+// head patches: [left/right, up, width, height, colour]
+const BASE = { pupil: "#29262d", pink: "#eda89c", line: "#6d6469", back: [], head: [] };
+const tabbyBack = c => [0.02, 0.27, 0.52, 0.77, 1.02].map(x => [x, 0, 0.055, 1.35, c]);
+const tabbyHead = c => [[-0.32, 0.8, 0.09, 0.3, c], [0, 0.82, 0.09, 0.36, c], [0.32, 0.8, 0.09, 0.3, c], [-1.35, 0.02, 0.24, 0.07, c], [1.35, 0.02, 0.24, 0.07, c], [-1.35, -0.28, 0.2, 0.07, c], [1.35, -0.28, 0.2, 0.07, c]];
+const COATS = {
+  "MiMeow": { fur: "#a8a2a5", shade: "#8f898d", paw: "#cdc7c6", eye: "#d5dc66", ears: ["#a8a2a5", "#837d83"], tip: "#837d83",
+    back: [[0.08, 0.35, 0.3, 0.95, "#f3e1c8"], [0.55, -0.35, 0.2, 1, "#837d83"], [0.95, 0.75, 0.24, 0.65, "#e6b78e"], [0.12, -1.35, 0.26, 0.5, "#e6b78e"]],
+    head: [[-0.75, 0.62, 0.5, 0.48, "#e6b78e"], [0.8, 0.75, 0.42, 0.36, "#837d83"], [0.02, 0.62, 0.17, 0.5, "#f3e1c8"], [2.6, 0.35, 0.5, 0.45, "#837d83"]] },
+  "DaMewo": { fur: "#a68e72", shade: "#8a755d", paw: "#fbf8f3", eye: "#b9c99a", outline: "#d9cdc1", pink: "#cf9a94", ears: ["#54473d", "#54473d"], tip: "#2e2927", tipFrom: 8, rings: "#74665a", bib: "#fbf8f3", bigBib: true, whiteLegs: true, cheeks: 1.7,
+    back: [[0.15, 0, 0.1, 1.1, "#7d6d5e"], [0.45, 0, 0.07, 1.1, "#7d6d5e"], [0.75, 0, 0.07, 1.1, "#7d6d5e"], [0.6, Math.PI, 0.8, 1.6, "#fbf8f3"]],
+    head: [[0, -0.36, 0.78, 0.36, "#fbf8f3"], [0, 0.1, 0.2, 0.62, "#fbf8f3"], [-0.2, 0.98, 0.13, 0.26, "#4d4037"], [0.2, 0.98, 0.13, 0.26, "#4d4037"]] },
+  "MiMei": { fur: "#ebcda8", shade: "#d2ae86", paw: "#faecd9", eye: "#d99a45", outline: "#e3cdb4", pink: "#dba394", ears: ["#d9b48c", "#d9b48c"], tip: "#f8e6cf", tipFrom: 10, tailLength: 0.6,
+    back: [...[0.1, 0.36, 0.62, 0.88].map(x => [x, 0, 0.05, 1.25, "#dfb88c"]), [0.6, Math.PI, 0.8, 1.2, "#faecd9"]],
+    head: [[0, -0.4, 0.55, 0.3, "#faecd9"], [-0.26, 0.85, 0.07, 0.26, "#dcae7c"], [0, 0.88, 0.07, 0.28, "#dcae7c"], [0.26, 0.85, 0.07, 0.26, "#dcae7c"]] },
+  "Black": { ring: true, fur: "#2b2a30", shade: "#36353d", paw: "#2b2a30", eye: "#f0b63f", lid: "#f0b63f", pink: "#36353d" },
+  "Tuxedo": { ring: true, fur: "#2f2e35", shade: "#403f48", paw: "#ffffff", eye: "#a9d36b", lid: "#d9d7de", pink: "#c98d8b", bib: "#ffffff", head: [[0, -0.42, 0.42, 0.42, "#ffffff"], [0, 0.2, 0.11, 0.5, "#ffffff"]] },
+  "White": { fur: "#f6f0e8", shade: "#ddd3c8", paw: "#f6f0e8", eye: "#74b5dd", outline: "#d9cdc1", pink: "#f3b9b1" },
+  "Orange tabby": { fur: "#ee9a4d", shade: "#d98438", paw: "#fbe3c6", eye: "#a5c65c", ears: ["#ee9a4d", "#ee9a4d"], tip: "#cd7229", rings: "#cd7229", back: tabbyBack("#cd7229"), head: tabbyHead("#cd7229") },
+  "Brown tabby": { fur: "#a98a6c", shade: "#937558", paw: "#d9c3a8", eye: "#c9d160", tip: "#5b4638", rings: "#5b4638", back: tabbyBack("#5b4638"), head: tabbyHead("#5b4638") },
+  "Grey tabby": { fur: "#b4b8bd", shade: "#9a9fa6", paw: "#e9ebec", eye: "#9ccc74", tip: "#6b7078", rings: "#6b7078", back: tabbyBack("#6b7078"), head: tabbyHead("#6b7078") },
+  "Calico": { fur: "#fbf6ee", shade: "#e5dbd0", paw: "#fbf6ee", eye: "#d3c14f", outline: "#d9cdc1", ears: ["#ea9750", "#3a363c"], tip: "#3a363c",
+    back: [[0.1, 0.3, 0.32, 0.95, "#ea9750"], [0.72, -0.4, 0.24, 0.9, "#3a363c"], [0.95, 0.95, 0.2, 0.45, "#ea9750"], [0.1, -1.4, 0.2, 0.4, "#3a363c"]],
+    head: [[-0.78, 0.62, 0.55, 0.5, "#ea9750"], [0.78, 0.68, 0.5, 0.45, "#3a363c"], [2.7, 0.3, 0.6, 0.5, "#ea9750"]] },
+  "Siamese": { fur: "#efe2cf", shade: "#ddccb5", paw: "#66514a", eye: "#62aee0", ears: ["#66514a", "#66514a"], tail: "#66514a", tip: "#66514a", pink: "#b98a80", lid: "#efe2cf", head: [[0, -0.12, 0.82, 0.46, "#7a625a"]] },
+  "Blue-grey": { fur: "#7f8a99", shade: "#6d7786", paw: "#7f8a99", eye: "#f0a63c", pink: "#c99a9b" },
+};
+for (const name in COATS) COATS[name] = { ...BASE, ...COATS[name] };
+let C = COATS["MiMeow"];
+
+// ---------- State ----------
+const canvas = document.getElementById("view"), screen = canvas.getContext("2d");
+let g = screen;                                                  // where we are drawing right now
+const TILT = 0.5, SIN = Math.sin(TILT), COS = Math.cos(TILT);   // camera looks down a little
+const cat = { x: 300, y: 300, speed: 0, angle: 0.7, look: 0, phase: 0, time: 0, still: 0, blink: 0, state: "idle",
+  action: null, actionTime: 0, restart: false, phaseSpeed: 0, spin: 0, roll: 0, tumble: 0, paw: 0, tired: false, gallop: 0, held: null, drawing: false, carrying: false, pencil: 0, push: 0, carryTime: 0, home: null, aside: null, air: 0, rolling: false, rollStart: 0, scrollLeft: 0, pen: { paw: 1, f: 32, side: 0, facing: 0.65 }, quiet: 0, cruise: 0, coast: null };
+const gaze = { x: 0, y: 0 };                                    // where the pupils look
+const mouse = { x: 420, y: 330, px: 420, py: 330, vx: 0, vy: 0, sx: 0, sy: 0 };
+const weight = { idle: 1, sneak: 0, walk: 0, run: 0, sit: 0, sleep: 0 };
+let size = 1.2, showBones = false, area = { x: 0, y: 0 }, box = 0;
+
+const mix = (a, b, t) => a + (b - a) * t;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
+
+// ---------- Poses. f = forward, u = up. Feet: front left, front right, back left, back right ----------
+function pose(name) {
+  const t = cat.time, p = cat.phase, breathe = Math.sin(t * 2.2);
+  if (name === "run") {                                        // gallop: front pair, then back pair
+    const far = 15 + 8 * cat.gallop, foot = (base, shift) => [base + far * Math.cos(p + shift), Math.max(0, -Math.sin(p + shift)) * (8 + 4 * cat.gallop)];
+    const b = Math.sin(p) * (0.8 + 0.6 * cat.gallop);
+    return { hip: [-15 + b, 25 + b * 3], chest: [14 + b, 24.5 - b * 2.5], head: [25 + b, 38 - b * 1.5],
+      feet: [foot(15, 0), foot(16, 0.6), foot(-13, Math.PI), foot(-14, Math.PI + 0.6)], tail: 0.4 - b * 0.2, curl: 0.07, sway: b * 0.2, eye: 1, ears: 0.35 + 0.65 * cat.gallop + b * 0.05 };      // the faster, the flatter the ears
+  }
+  if (name === "walk") {                                       // one foot after the other, head nods with the steps
+    const foot = (base, shift) => [base + 9 * Math.cos(p + shift), Math.max(0, -Math.sin(p + shift)) * 6], b = Math.sin(p * 2);
+    return { hip: [-13, 25 + b * 0.8], chest: [11, 25.5 - b * 0.8], head: [20 + b * 0.8, 40 + Math.sin(p * 2 + 1) * 0.8],
+      feet: [foot(12, 0), foot(12, Math.PI), foot(-13, Math.PI * 1.5), foot(-13, Math.PI / 2)], tail: 0.5, curl: 0.1 + b * 0.012, sway: Math.sin(p) * 0.45, eye: 1 };
+  }
+  if (name === "sneak") {                                      // slow mouse: hunting, low and careful
+    const foot = (base, shift) => [base + 8 * Math.cos(p + shift), Math.max(0, -Math.sin(p + shift)) * 7], b = Math.sin(p * 2);
+    return { hip: [-13, 20 + b * 1.3], chest: [12, 17.5 - b * 1.3], head: [25, 25 + Math.sin(t * 1.5) * 0.5],
+      feet: [foot(14, 0), foot(14, Math.PI), foot(-12, Math.PI * 1.5), foot(-12, Math.PI / 2)], tail: 0.32, curl: 0.03, sway: Math.sin(t * 3.2) * 0.55, eye: 1.12, ears: 0.22 };
+  }
+  if (name === "slow") {                                       // from running to standing: the steps fade out
+    const x = clamp(cat.coast.t / cat.coast.time, 0, 1), k = x * x * (3 - 2 * x), a = flat(pose(cat.coast.from)), b = flat(pose("idle"));
+    return unflat(a.map((v, i) => mix(v, b[i], k)));
+  }
+  if (name === "draw") {                                       // pencil in one front paw, small steps with the other three
+    const pen = cat.pen, k = clamp(cat.speed / 250, 0, 1), b = Math.sin(p * 2) * k;
+    const foot = (base, shift) => [base + 6 * k * Math.cos(p + shift), Math.max(0, -Math.sin(p + shift)) * 5 * k];
+    const feet = [foot(10, 0), foot(10, Math.PI), foot(-13, Math.PI * 1.5), foot(-13, Math.PI / 2)];
+    feet[pen.paw] = [pen.f - 3, 8 + Math.sin(t * 24) * 0.7 * k];
+    return { hip: [-13, 22.5 + b * 0.6], chest: [11, 24.5 - b * 0.6], head: [20, 38.5 + breathe * 0.4], feet, tail: 0.75, curl: 0.09 + Math.sin(t * 3) * 0.02, sway: Math.sin(t * 2.6) * 0.45, eye: 1.08, nod: -0.16 };
+  }
+  if (cat.home) { const p = homePose(name); if (p) return p; }
+  if (name === "roll") return { ...K.ball, tumble: -(cat.time - cat.rollStart) * ROLL_SPEED };
+  if (name === "carry") {                                      // like the right click: up, then both paws down on the file... and hold it
+    const k = clamp(cat.speed / 250, 0, 1), press = Math.sin(t * 6) * (1 - k * 0.6), b = Math.sin(p * 2) * k;
+    const foot = shift => [-13 + 7 * k * Math.cos(p + shift), Math.max(0, -Math.sin(p + shift)) * 6 * k], paw = [(cat.pen.f - 1) / 0.88, 0];
+    const holding = { ...K.pounce, hip: [-10, 25.5 + b * 0.8], chest: [13, 18.5 + press * 0.8 - b * 0.6], head: [22, 30.5 + press], feet: [paw, paw, foot(0), foot(Math.PI)],
+      sway: Math.sin(t * 4) * 0.4, ears: 0.3 };
+    const x = clamp((cat.carryTime - 0.12) / 0.16, 0, 1), down = x * x * (3 - 2 * x), up = flat(K.rear);
+    return unflat(flat(holding).map((v, i) => mix(up[i], v, down)));
+  }
+  if (name === "sit") return { hip: [-7, 13], chest: [4, 23 + breathe * 0.4], head: [9, 40 + breathe * 0.6],
+      feet: [[11, 0], [11, 0], [5, 0], [5, 0]], tail: 0.02, curl: 0.02, sway: 1.6 + Math.sin(t * 1.3) * 0.25, eye: 1 };
+  if (name === "sleep") return { hip: [-10, 12 + breathe * 0.7], chest: [6, 10.5 + breathe * 0.7], head: [17, 14 + breathe * 0.4],
+      feet: [[13, 0], [13, 0], [-3, 0], [-3, 0]], tail: 0, curl: 0, sway: 2.4, eye: 0, ears: 0.2 };
+  return { hip: [-13, 25], chest: [11, 25.5 + breathe * 0.4], head: [19, 41 + breathe * 0.7],
+      feet: [[12, 0], [12, 0], [-13, 0], [-13, 0]], tail: 0.5, curl: 0.1 + Math.sin(t * 1.7) * 0.02, sway: Math.sin(t * 1.1) * 0.3, eye: 1 };
+}
+// ---------- Smooth connection ----------
+// A pose as one flat list of numbers, and back again
+const flat = p => [...p.hip, ...p.chest, ...p.head, ...p.feet.flat(), p.tail, p.curl, p.sway, p.eye, p.nod || 0, p.mouth || 0, p.happy || 0, p.ears || 0, p.spin || 0, p.roll || 0, p.tumble || 0];
+const unflat = a => ({ hip: a.slice(0, 2), chest: a.slice(2, 4), head: a.slice(4, 6), feet: [a.slice(6, 8), a.slice(8, 10), a.slice(10, 12), a.slice(12, 14)],
+  tail: a[14], curl: a[15], sway: a[16], eye: a[17], nod: a[18], mouth: a[19], happy: a[20], ears: a[21], spin: a[22], roll: a[23], tumble: a[24] });
+const SPIN = 22;                                                 // numbers from here on are full-circle angles
+const body = { shown: null, before: null, speed: null, gap: null, gapSpeed: null, source: null, rate: 14 };
+// Where the current move or state wants the body to be, "ahead" seconds from now
+function wanted(ahead) {
+  if (cat.action) { const a = track(cat.action, cat.actionTime + ahead); if (cat.action.mirror) a[SPIN + 1] *= cat.mirror;
+    if (cat.action.wash && cat.mirror < 0) [a[6], a[7], a[8], a[9]] = [a[8], a[9], a[6], a[7]];      // always the paw closest to you
+    return a; }
+  const t = cat.time, p = cat.phase; cat.time += ahead; cat.phase += cat.phaseSpeed * ahead;
+  const a = flat(pose(cat.state)); cat.time = t; cat.phase = p; return a;
+}
+// When something new starts, remember the gap between the last picture and the new motion, with its speed.
+// The gap then melts away like a soft spring. So every motion begins exactly where the last one ended.
+function connect(dt) {
+  const target = wanted(0), source = cat.action || cat.state;
+  if (!body.shown) { body.shown = target; body.before = target; body.speed = target.map(() => 0); body.gap = target.map(() => 0); body.gapSpeed = target.map(() => 0); body.source = source; }
+  if (source !== body.source || cat.restart) {
+    const soon = wanted(1 / 240);
+    for (let i = 0; i < target.length; i++) {
+      const gap = body.shown[i] - target[i];
+      body.gap[i] = i >= SPIN ? wrap(gap) : gap;
+      body.gapSpeed[i] = body.speed[i] - (soon[i] - target[i]) * 240;
+    }
+    body.source = source; cat.restart = false;
+    body.rate = cat.action ? (cat.action.long ? 13 : cat.action === MOVES.Roll ? 16 : 26) : { hop: 24, nest: 12, curl: 6, yawn: 7, roll: 18, draw: 16, carry: 26, slow: 18, run: 14, walk: 15, sneak: 11, idle: 13, sit: 7, sleep: 5 }[cat.state];
+  }
+  const w = body.rate, fade = Math.exp(-w * dt), now = [];
+  for (let i = 0; i < target.length; i++) {
+    const x = body.gap[i], v = body.gapSpeed[i], k = v + w * x;
+    body.gap[i] = (x + k * dt) * fade; body.gapSpeed[i] = (v - w * k * dt) * fade;
+    now[i] = target[i] + body.gap[i];
+  }
+  for (let i = 0; i < now.length; i++) { const d = now[i] - body.shown[i]; body.speed[i] = (i >= SPIN ? wrap(d) : d) / dt; }
+  body.before = body.shown; body.shown = now;
+  [cat.spin, cat.roll, cat.tumble] = now.slice(SPIN);
+}
+function showPose(a) {
+  const p = unflat(a), stand = clamp((p.hip[1] - 14) / 9, 0, 1), lift = SETTINGS.legLength * stand;
+  for (const part of [p.hip, p.chest, p.head]) { part[0] *= 0.9; part[1] += lift; }
+  for (const foot of p.feet) foot[0] *= 0.88;
+  p.head[0] -= 3.5; p.head[1] += 1.5 * stand;                          // head sits upright on the neck
+  if (Math.abs(wrap(p.roll)) < 0.3 && Math.abs(wrap(p.tumble)) < 0.3) for (const foot of p.feet) foot[1] = Math.max(0, foot[1]);   // paws never go under the floor
+  return p;
+}
+
+// ---------- Moves: a few key poses with times (seconds). The code fills in everything between ----------
+const key = o => ({ hip: [-13, 25], chest: [11, 25.5], head: [19, 41], feet: [[12, 0], [12, 0], [-13, 0], [-13, 0]], tail: 0.5, curl: 0.1, sway: 0, eye: 1,
+  nod: 0, mouth: 0, happy: 0, ears: 0, spin: 0, roll: 0, tumble: 0, ...o });
+const TURN = Math.PI * 2, BACK_FEET = [[-13, 0], [-13, 0]];
+const K = {
+  stand: key({}),
+  crouch: key({ hip: [-12, 19], chest: [9, 18], head: [18, 31], tail: 0.7 }),
+  windLeft: key({ hip: [-13, 23], chest: [7, 29], head: [12, 45], feet: [[19, 25], [11, 0], ...BACK_FEET], nod: 0.15 }),
+  windRight: key({ hip: [-13, 23], chest: [7, 29], head: [12, 45], feet: [[11, 0], [19, 25], ...BACK_FEET], nod: 0.15 }),
+  hitLeft: key({ hip: [-10, 26], chest: [14, 19], head: [23, 31], feet: [[31, 0], [13, 0], ...BACK_FEET], tail: 0.7, nod: -0.2, ears: 0.6 }),
+  hitRight: key({ hip: [-10, 26], chest: [14, 19], head: [23, 31], feet: [[13, 0], [31, 0], ...BACK_FEET], tail: 0.7, nod: -0.2, ears: 0.6 }),
+  rear: key({ hip: [-11, 19], chest: [3, 34], head: [7, 51], feet: [[17, 33], [17, 33], ...BACK_FEET], tail: 0.5, nod: 0.25 }),
+  pounce: key({ hip: [-10, 26], chest: [13, 17], head: [22, 28], feet: [[31, 0], [31, 0], ...BACK_FEET], tail: 0.8, nod: -0.2, ears: 0.8 }),
+  stretch: key({ hip: [-12, 27], chest: [9, 11], head: [19, 20], feet: [[27, 0], [27, 0], ...BACK_FEET], tail: 1.1, curl: 0.05, nod: 0.2, happy: 1 }),
+  meow: key({ hip: [-13, 25], chest: [11, 26.5], head: [18, 43], nod: 0.4, mouth: 1, tail: 0.6 }),
+  ball: key({ hip: [-5, 13], chest: [4, 14], head: [7, 15], feet: [[6, 5], [6, 5], [-1, 4], [-1, 4]], tail: 0, curl: 0, sway: 2.6, eye: 0, ears: 0.8 }),
+  onBack: key({ hip: [-12, 16], chest: [9, 17], head: [22, 15], feet: [[10, -4], [7, -2], [-9, -3], [-12, -5]], tail: 0.4, curl: -0.04, eye: 1, ears: 0.4, roll: Math.PI }),
+};
+const at_ = (pose, o) => ({ ...pose, ...o });
+// ---------- Playing alone ----------
+const range = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+const BALL = { r: 6.5, path: [[0, 33], [0.68, 33], [1.1, 54], [1.75, 35], [1.84, 35], [2.3, 58], [2.95, 34], [4.4, 33]], gone: 4 };
+const chaseFeet = i => i % 2 ? [[18, 5], [9, 0], [-16, 0], [-8, 5]] : [[9, 0], [18, 5], [-8, 5], [-16, 0]];
+const batFeet = i => i % 2 ? [[17, 4], [9, -2], [-15, 2], [-9, -3]] : [[9, -2], [17, 4], [-9, -3], [-15, 2]];
+const SIDE = key({ hip: [-10, 19], chest: [8, 20], head: [18, 25], feet: batFeet(0), tail: 0.2, curl: 0.03, roll: -1.75, nod: -0.6, ears: 0.1 });
+// Washing: sits down, licks its paw, rubs the wet paw over the face, and once more. feet[1] is the washing paw
+const washing = (f, u, o) => key({ hip: [-7, 13], chest: [4, 23], head: [9, 39], feet: [[11, 0], [f, u], [5, 0], [5, 0]], tail: 0.02, curl: 0.02, sway: 1.5, ...o });
+const lick = (t, n) => range(n, i => [[t + i * 0.34, washing(16, 30.5, { nod: -0.12, mouth: 0.15, happy: 1 })], [t + 0.17 + i * 0.34, washing(16.5, 32.5, { nod: 0.1, mouth: 1, happy: 1 })]]).flat();
+const rub = (t, n) => range(n, i => [[t + i * 0.44, washing(14, 48, { nod: -0.3, happy: 1, ears: 0.25 })], [t + 0.24 + i * 0.44, washing(17, 35, { nod: -0.05, happy: 1, ears: 0.05 })]]).flat();
+const WASH_KEYS = [[0, K.stand], [0.45, washing(11, 0, {})], [0.8, washing(16, 29, { nod: -0.1 })], ...lick(1, 5), ...rub(2.9, 4), ...lick(4.85, 4), ...rub(6.4, 3), [7.95, washing(11, 0, { happy: 1 })], [8.5, washing(11, 0, {})], [8.95, K.stand]];
+const PLAY_KEYS = {
+  yarn: [[0, K.stand], [0.35, at_(K.crouch, { sway: 0.5 })], [0.54, K.windRight], [0.68, K.hitRight], [0.95, at_(K.crouch, { sway: -0.5 })], [1.45, at_(K.crouch, { hip: [-12, 23], sway: 0.5 })], [1.7, K.windLeft], [1.84, K.hitLeft],
+    [2.1, at_(K.crouch, { sway: -0.6 })], [2.55, at_(K.crouch, { hip: [-12, 23], sway: 0.6 })], [2.8, K.rear], [2.98, K.pounce], [3.25, at_(K.pounce, { sway: 0.6, happy: 1 })], [3.6, at_(K.pounce, { sway: -0.6, happy: 1 })], [4.1, K.stand]],
+  tail: [[0, K.stand], [0.25, at_(K.crouch, { sway: 1.5, tail: 0.25 })], ...range(18, i => [0.4 + i * 0.12, at_(K.crouch, { feet: chaseFeet(i), sway: 1.6, tail: 0.2, spin: TURN * 3 * (i + 1) / 19, ears: 0.3, hip: [-12, 20 + i % 2], head: [17, 29] })]),
+    [2.75, at_(K.crouch, { spin: TURN * 3, sway: 0.8 })], [3.2, at_(K.stand, { spin: TURN * 3 })]],
+  // Lies on its side, belly and face to you. "roll" is mirrored when it faces the other way
+  back: [[0, K.stand], [0.25, at_(K.crouch, { roll: -0.4 })], [0.6, SIDE], ...range(10, i => [0.85 + i * 0.22, at_(SIDE, { feet: batFeet(i), sway: i % 2 ? 0.5 : -0.5, nod: i % 2 ? -0.5 : -0.7, happy: i > 5 ? 1 : 0 })]), [3.2, at_(K.crouch, { roll: -0.3 })], [3.6, K.stand]],
+};
+const MOVES = {
+  "Wash": { long: true, wash: true, keys: WASH_KEYS },
+  "Yarn ball": { long: true, yarn: true, keys: PLAY_KEYS.yarn },
+  "Chase tail": { long: true, keys: PLAY_KEYS.tail },
+  "Play on back": { long: true, mirror: true, keys: PLAY_KEYS.back },
+  "Left paw":  { keys: [[0, K.stand], [0.14, K.windLeft], [0.25, K.hitLeft], [0.32, K.hitLeft], [0.56, K.stand]], hit: 0.22 },
+  "Right paw": { keys: [[0, K.stand], [0.14, K.windRight], [0.25, K.hitRight], [0.32, K.hitRight], [0.56, K.stand]], hit: 0.22 },
+  "Both paws": { keys: [[0, K.stand], [0.1, K.crouch], [0.28, K.rear], [0.41, K.pounce], [0.5, K.pounce], [0.78, K.stand]], hit: 0.38 },
+  "Purr": { long: true, hearts: true, keys: [[0, K.stand], [0.3, at_(K.stand, { happy: 1 })], [2.3, at_(K.stand, { happy: 1, spin: TURN })], [2.7, at_(K.stand, { spin: TURN })]] },
+  "Stretch": { long: true, keys: [[0, K.stand], [0.5, K.stretch], [1.7, at_(K.stretch, { chest: [10, 9.5], tail: 1.25 })], [2.2, K.stand]] },
+  "Meow": { bubble: true, keys: [[0, K.stand], [0.18, K.meow], [0.75, K.meow], [1.1, K.stand]] },
+  "Roll": { keys: [[0, K.stand], [0.2, at_(K.ball, { tumble: -0.9 })], [0.6, at_(K.ball, { tumble: -TURN + 0.5 })], [0.85, at_(K.stand, { tumble: -TURN })]] },
+};
+// Turn each move into smooth curves that flow through the key poses without stopping at them
+function smoothMove(m) {
+  const T = m.keys.map(k => k[0]), P = m.keys.map(k => flat(k[1])), n = T.length;
+  const slope = P[0].map((_, c) => T.map((_, i) => {
+    if (i === 0 || i === n - 1) return 0;
+    const a = (P[i][c] - P[i - 1][c]) / (T[i] - T[i - 1]), b = (P[i + 1][c] - P[i][c]) / (T[i + 1] - T[i]);
+    return a * b <= 0 ? 0 : 2 * a * b / (a + b);
+  }));
+  m.curve = { T, P, slope }; m.time = T[n - 1];
+  return m;
+}
+for (const name in MOVES) smoothMove(MOVES[name]);
+const LEAP = key({ hip: [-14, 27], chest: [12, 32], head: [21, 45], feet: [[23, 16], [23, 16], [-24, 8], [-24, 8]], tail: 0.3, ears: 0.5, nod: 0.05 });
+const HOP = smoothMove({ keys: [[0, K.stand], [0.13, K.crouch], [0.29, LEAP], [0.44, at_(K.crouch, { feet: [[17, 0], [17, 0], [-10, 0], [-10, 0]] })], [0.55, K.crouch]] });
+const YAWN = smoothMove({ keys: [[0, at_(K.crouch, { happy: 1 })], [0.4, at_(K.stretch, { mouth: 0.4 })], [0.75, at_(K.stretch, { chest: [10, 9.5], tail: 1.25, mouth: 1, nod: 0.35 })], [1.1, at_(K.stretch, { mouth: 0.3 })], [1.5, K.stand]] });
+function track(m, t) {
+  const { T, P, slope } = m.curve; t = clamp(t, 0, m.time);
+  let i = 0; while (i < T.length - 2 && t > T[i + 1]) i++;
+  const h = T[i + 1] - T[i], x = (t - T[i]) / h, x2 = x * x, x3 = x2 * x;
+  return P[i].map((a, c) => (2 * x3 - 3 * x2 + 1) * a + (x3 - 2 * x2 + x) * h * slope[c][i] + (3 * x2 - 2 * x3) * P[i + 1][c] + (x3 - x2) * h * slope[c][i + 1]);
+}
+function play(name) { if (cat.home) return wake(); cat.action = MOVES[name]; cat.mirror = Math.cos(cat.angle) >= 0 ? 1 : -1; cat.actionTime = 0; cat.still = 0; cat.restart = true; }
+function stepMove(dt) {
+  const m = cat.action; if (!m) return;
+  cat.actionTime += dt; cat.still = 0;
+  if (cat.actionTime >= m.time || (m.long && cat.actionTime > 0.3 && cat.speed > 350)) cat.action = null;      // fast mouse = stop playing, run!
+}
+
+// ---------- 3D to 2D, and soft shapes ----------
+let A = 0;                                                       // direction the cat faces right now
+function project(f, u, s) {
+  const c = Math.cos(A), n = Math.sin(A), depth = f * n + s * c;
+  return { x: f * c - s * n, y: -u * COS + depth * SIN, z: depth * COS + u * SIN };
+}
+// Roll onto the side/back, and tumble head over heels
+function turned(f, u, s) {
+  const cr = Math.cos(cat.roll), sr = Math.sin(cat.roll), ct = Math.cos(cat.tumble), st = Math.sin(cat.tumble);
+  const u1 = u * cr - s * sr, s1 = u * sr + s * cr;
+  return [f * ct - u1 * st, f * st + u1 * ct, s1];
+}
+const direction = (f, u, s) => project(...turned(f, u, s));
+function place(f, u, s) { const q = turned(f, u - 14, s); return project(q[0], q[1] + 14, q[2]); }
+const at = (p, r) => ({ x: p.x, y: p.y, z: p.z, r });
+// Stretch a skin around a few circles, like a rubber band
+function skin(circles, color, grow = 0) {
+  const pts = [];
+  for (const c of circles) for (let i = 0, n = c.r < 7 ? 16 : 28; i < n; i++) { const a = i / n * Math.PI * 2; pts.push([Math.round((c.x + Math.cos(a) * (c.r + grow)) * 200) / 200, Math.round((c.y + Math.sin(a) * (c.r + grow)) * 200) / 200]); }
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = list => { const h = []; for (const q of list) { while (h.length > 1 && (h.at(-1)[0] - h.at(-2)[0]) * (q[1] - h.at(-2)[1]) <= (h.at(-1)[1] - h.at(-2)[1]) * (q[0] - h.at(-2)[0])) h.pop(); h.push(q); } h.pop(); return h; };
+  const hull = [...half(pts), ...half(pts.reverse())];
+  g.fillStyle = color; g.beginPath(); hull.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); g.fill();
+}
+// A fur patch lying on a round surface. Points on the far side are skipped.
+function patch(color, surface) {
+  const pts = [];
+  for (let i = 0; i < 40; i++) {
+    const a = i / 40 * Math.PI * 2, w = 1 + 0.1 * Math.sin(a * 3 + 1);
+    const q = surface(Math.cos(a) * w, Math.sin(a) * w); if (q.show > 0.08) pts.push(q);
+  }
+  if (pts.length < 4) return;
+  g.fillStyle = color; g.beginPath(); pts.forEach((q, i) => i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)); g.closePath(); g.fill();
+}
+
+const darker = (hex, k = 0.87) => "#" + [1, 3, 5].map(i => Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k)).toString(16).padStart(2, "0")).join("");
+
+// ---------- One smooth skin around the whole skeleton ----------
+// For every point of a fine grid we ask "how far is the nearest bone tube?". Where tubes meet, the
+// distances melt together, which rounds the corners. Then we trace the line where the distance is zero.
+const MELT = 6, CELL = 1.5;
+function smoothSkin(torso, limbs) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const group of [...torso, ...limbs]) for (const t of group) for (const [x, y, rad] of [[t[0], t[1], t[4]], [t[0] + t[2], t[1] + t[3], t[4] + t[5]]]) { x0 = Math.min(x0, x - rad); x1 = Math.max(x1, x + rad); y0 = Math.min(y0, y - rad); y1 = Math.max(y1, y + rad); }
+  x0 -= 4; y0 -= 4; const W = Math.ceil((x1 + 4 - x0) / CELL) + 1, H = Math.ceil((y1 + 4 - y0) / CELL) + 1, field = new Float32Array(W * H);
+  const near = (group, x, y) => { let best = 1e9; for (const t of group) { const px = x - t[0], py = y - t[1], len = t[2] * t[2] + t[3] * t[3]; let k = len ? (px * t[2] + py * t[3]) / len : 0; k = k < 0 ? 0 : k > 1 ? 1 : k;
+    const dx = px - t[2] * k, dy = py - t[3] * k, d = Math.sqrt(dx * dx + dy * dy) - t[4] - t[5] * k; if (d < best) best = d; } return best; };
+  const melt = (a, b) => { const h = MELT - Math.abs(a - b); return (a < b ? a : b) - (h > 0 ? h * h / (4 * MELT) : 0); };
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const x = x0 + i * CELL, y = y0 + j * CELL; let base = near(torso[0], x, y);
+    for (let q = 1; q < torso.length; q++) base = melt(base, near(torso[q], x, y));
+    let d = base; if (base > -MELT) for (const limb of limbs) d = Math.min(d, melt(base, near(limb, x, y)));
+    field[j * W + i] = d;
+  }
+  // Walk along the zero line. Every edge of the grid that is crossed has one point.
+  const next = new Map(), where = new Map();
+  const cross = (i, j, down) => { const id = (j * W + i) * 2 + down, a = field[j * W + i], b = down ? field[(j + 1) * W + i] : field[j * W + i + 1], k = a / (a - b);
+    if (!where.has(id)) where.set(id, [x0 + (i + (down ? 0 : k)) * CELL, y0 + (j + (down ? k : 0)) * CELL]); return id; };
+  for (let j = 0; j < H - 1; j++) for (let i = 0; i < W - 1; i++) {
+    const n = (field[j * W + i] < 0) | (field[j * W + i + 1] < 0) << 1 | (field[(j + 1) * W + i + 1] < 0) << 2 | (field[(j + 1) * W + i] < 0) << 3;
+    if (!n || n === 15) continue;
+    const T = () => cross(i, j, 0), B = () => cross(i, j + 1, 0), L = () => cross(i, j, 1), R = () => cross(i + 1, j, 1), go = (a, b) => next.set(a, b);
+    // always keep the inside on the same hand, so all pieces join up
+    if (n === 1) go(L(), T()); else if (n === 2) go(T(), R()); else if (n === 3) go(L(), R()); else if (n === 4) go(R(), B()); else if (n === 5) { go(L(), T()); go(R(), B()); }
+    else if (n === 6) go(T(), B()); else if (n === 7) go(L(), B()); else if (n === 8) go(B(), L()); else if (n === 9) go(B(), T()); else if (n === 10) { go(T(), R()); go(B(), L()); }
+    else if (n === 11) go(B(), R()); else if (n === 12) go(R(), L()); else if (n === 13) go(R(), T()); else if (n === 14) go(T(), L());
+  }
+  const path = new Path2D();
+  while (next.size) {
+    const first = next.keys().next().value, loop = []; let id = first;
+    while (next.has(id)) { loop.push(where.get(id)); const to = next.get(id); next.delete(id); id = to; }
+    if (loop.length < 4) continue;
+    const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], start = mid(loop.at(-1), loop[0]); path.moveTo(...start);
+    loop.forEach((q, i) => path.quadraticCurveTo(...q, ...mid(q, loop[(i + 1) % loop.length]))); path.closePath();
+  }
+  return path;
+}
+// White sticker edge, then the fur, then all details cut exactly to the skin
+function paintCat(cat3d, edge, between) {
+  g.lineJoin = "round";
+  if (C.outline) { g.strokeStyle = C.outline; g.lineWidth = edge * 2 + 1.6; g.stroke(cat3d.outline); }
+  g.strokeStyle = "#fff"; g.lineWidth = edge * 2; g.stroke(cat3d.outline);
+  if (between) between();
+  g.fillStyle = C.fur; g.fill(cat3d.outline);
+  g.save(); g.clip(cat3d.outline); cat3d.parts.sort((a, b) => a.z - b.z); for (const part of cat3d.parts) part.draw(null, 0); g.restore();
+}
+
+const tailWidth = i => 4.4 - (C.tailLength ? 1.1 : 2.7) * (i / 14) ** 0.8;
+// Where is the elbow or knee? Two bones of equal length must reach from start to end
+function bendLeg(a, b, bone, way) {
+  const df = b[0] - a[0], du = b[1] - a[1], d = Math.hypot(df, du) || 1, out = Math.sqrt(Math.max(0, bone * bone - d * d / 4)) * way;
+  return [(a[0] + b[0]) / 2 - du / d * out, (a[1] + b[1]) / 2 + df / d * out];
+}
+
+// A colour that starts invisible near one point and is full near another, like real fur
+function fadeIn(color, from, to, start, end) {
+  if (Math.hypot(to.x - from.x, to.y - from.y) < 0.5) return color;
+  const paint = g.createLinearGradient(from.x, from.y, to.x, to.y); paint.addColorStop(start, color + "00"); paint.addColorStop(end, color); return paint;
+}
+// Very soft line, only visible where one part lies in front of another
+function thinLine(paint) { g.globalAlpha = 0.55; paint(); g.globalAlpha = 1; }
+
+// ---------- Build the body from the pose ----------
+function build(p) {
+  A = cat.angle + cat.spin;
+  const parts = [], bones = [], cl = Math.cos(cat.look), sl = Math.sin(cat.look), cn = Math.cos(p.nod), sn = Math.sin(p.nod);
+  const headDir = (f, u, s) => { const f1 = f * cn - u * sn, u1 = f * sn + u * cn; return direction(f1 * cl - s * sl, u1, f1 * sl + s * cl); };
+  const hip = place(...p.hip, 0), chest = place(...p.chest, 0), h0 = place(...p.head, 0), mid = (hip.z + chest.z) / 2;
+  const onHead = (f, u, s, r) => { const q = headDir(f, u, s); return { x: h0.x + q.x, y: h0.y + q.y, z: h0.z + q.z, r }; };
+
+  const legs = [];
+  p.feet.forEach((foot, i) => {
+    const front = i < 2, side = i % 2 ? 6 : -6, top = front ? p.chest : p.hip;
+    // Real joints. Front: shoulder, elbow, wrist, toe. Back: hip, knee, heel, toe.
+    const start = [top[0] + (front ? 1 : 0), top[1] - 3], end = front ? [foot[0], foot[1] + 4.6] : [foot[0] - 0.8, foot[1] + 5.6];
+    const joint = bendLeg(start, end, (front ? 10 : 9.2) + SETTINGS.legLength / 2, front ? -1 : 1);                                         // elbows bend back, knees bend forward
+    // The drawing arm also reaches sideways. For pushing, both arms do
+    const reach = !front ? 0 : cat.push * (cat.pen.side * 0.8 + side * 0.22) + (i === cat.pen.paw ? cat.pencil * (cat.pen.side - side) * 0.7 : 0);
+    const a = place(...start, side * 0.7), knee = place(...joint, side * 0.88 + reach * 0.45), heel = place(...end, side + reach * 0.9), toe = place(foot[0] + 1.6, foot[1] + SETTINGS.pawTip, side + reach);
+    const tip = SETTINGS.pawTip, w = front ? [8, 5.9, tip + 0.9, tip] : [9.6, 6.8, tip + 1.2, tip], line = [a, knee, heel, toe];
+    bones.push(Object.assign(line, { tint: i % 2 ? "#3aa7dd" : "#f0567d" }));
+    legs.push([0, 1, 2].map(j => [line[j].x, line[j].y, line[j + 1].x - line[j].x, line[j + 1].y - line[j].y, w[j], w[j + 1] - w[j]]));
+    parts.push({ leg: true, z: (a.z + heel.z) / 2 + (front ? 1 : 0), draw(color, grow) {
+      const leg = (paint, more) => { for (let j = 0; j < 3; j++) skin([at(line[j], w[j]), at(line[j + 1], w[j + 1])], paint, more); };
+      if (color) return leg(color, grow);
+      thinLine(() => { skin([at(knee, w[1]), at(heel, w[2])], C.shade, 0.55); skin([at(heel, w[2]), at(toe, w[3])], C.shade, 0.55); });
+      leg(C.fur, 0);                                                          // same fur as the body, so no seam
+      if (C.paw !== C.fur) { const paint = C.whiteLegs && front ? fadeIn(C.paw, a, knee, 0, 0.5) : fadeIn(C.paw, knee, heel, 0.45, 0.85); if (C.whiteLegs && front) skin([at(a, w[0]), at(knee, w[1])], paint, 1); skin([at(knee, w[1]), at(heel, w[2])], paint, 1.6); skin([at(heel, w[2]), at(toe, w[3])], paint, 1.6); }
+    }});
+  });
+
+  const tail = [place(p.hip[0] - 7, p.hip[1] + 3, 0)];
+  const bit = 2.9 * (C.tailLength || 1);                                // some cats have a short tail
+  let f = p.hip[0] - 7, u = p.hip[1] + 3, s = 0, up = p.tail;
+  for (let i = 0; i < 14; i++) {
+    const side = p.sway * (i + 1) / 14 * 1.25;
+    f -= bit * Math.cos(up) * Math.cos(side); s += bit * Math.sin(side) * (0.35 + 0.65 * Math.cos(up));
+    u = Math.max(4, u + bit * Math.sin(up) - (p.tail < 0.3 ? 1.6 : 0)); up += p.curl;
+    tail.push(place(f, u, s));
+  }
+  bones.push(Object.assign(tail, { tint: "#a06be0" }));
+  parts.push({ z: tail[6].z - 1, draw(color, grow) {
+    const piece = (i, paint, more) => skin([at(tail[i], tailWidth(i)), at(tail[i + 1], tailWidth(i + 1))], paint, more);
+    if (color) { for (let i = 0; i < 14; i++) piece(i, color, grow); return; }
+    thinLine(() => { for (let i = 4; i < 14; i++) piece(i, C.shade, 0.55); });
+    for (let i = 0; i < 14; i++) piece(i, C.fur, 0);
+    if (C.tail) { const paint = fadeIn(C.tail, tail[0], tail[5], 0.1, 1); for (let i = 0; i < 6; i++) piece(i, paint, 1.2); for (let i = 5; i < 14; i++) piece(i, C.tail, 1.2); }
+    // Rings and tip are flat bands across the tail
+    const band = (from, to, paint) => { g.strokeStyle = paint; g.lineCap = "butt"; g.lineJoin = "round"; g.lineWidth = tailWidth(from) * 2 + 2; g.beginPath(); g.moveTo(tail[from].x, tail[from].y); for (let i = from + 1; i <= to; i++) g.lineTo(tail[i].x, tail[i].y); g.stroke(); };
+    if (C.rings) for (const i of [3, 6, 9]) band(i, i + 1, C.rings);
+    if (C.tip && !C.tail) { band(C.tipFrom || 11, 14, C.tip); piece(13, C.tip, 1.2); }
+  }});
+
+  bones.push(Object.assign([hip, place((p.hip[0] + p.chest[0]) / 2, (p.hip[1] + p.chest[1]) / 2, 0), chest, h0], { tint: "#eab04a" }));
+  // Seen from behind, the body covers the head; from the front and side, the head covers the body
+  const headZ = h0.z + 3;
+  parts.push({ z: Math.min(mid, headZ) - 0.1, draw(color, grow) { skin([at(chest, 10), at(h0, 9.5)], color || C.fur, grow); } });   // neck
+  parts.push({ z: mid, draw(color, grow) {
+    skin([at(hip, 12), at(chest, 10.8)], color || C.fur, grow);
+    if (color) return;
+    const chestFacing = direction(1, 0, 0).z;
+    if (C.bib && !C.bigBib && chestFacing > 0) { g.globalAlpha = clamp(chestFacing * 4, 0, 1); skin([at(place(p.chest[0] + 4, p.chest[1] - 1, 0), 7), at(place(p.chest[0] + 3, p.chest[1] - 6, 0), 5)], C.bib); g.globalAlpha = 1; }
+    const tilt = Math.atan2(p.chest[1] - p.hip[1], p.chest[0] - p.hip[0]);
+    for (const [along, around, len, wide, tint] of C.back) patch(tint, (c, n) => {
+      const t = along + len * c, a = around + wide * n, nu = Math.cos(a), ns = Math.sin(a), r = mix(12, 10.8, clamp(t, 0, 1)) - 0.1;
+      const nf = -nu * Math.sin(tilt), n2 = nu * Math.cos(tilt), over = Math.max(0, -t, t - 1), rr = r * Math.sqrt(Math.max(0, 1 - over * over * 4));
+      const q = place(mix(p.hip[0], p.chest[0], t) + nf * rr, mix(p.hip[1], p.chest[1], t) + n2 * rr, ns * rr);
+      return { x: q.x, y: q.y, show: direction(nf, n2, ns).z };
+    });
+  }});
+
+  // A big white chest lies over the tops of the front legs, right up to the chin
+  if (C.bigBib) parts.push({ z: headZ - 0.05, draw(color) {
+    const facing = direction(1, 0, 0).z; if (color || facing <= 0) return;
+    g.globalAlpha = clamp(facing * 3, 0, 1); skin([at(place(p.chest[0] + 5, p.chest[1] + 5, 0), 7.5), at(place(p.chest[0] + 4, p.chest[1] - 4, 0), 7.5)], C.bib); g.globalAlpha = 1;
+  }});
+
+  // Ears turn backwards and a little outwards around their base
+  const fold = clamp(p.ears, -0.1, 1.1), ct = Math.cos(fold * 1.05), st = Math.sin(fold * 1.05);
+  const onEar = (f, u, s, r, e) => { const df = f + 1, du = u - 6; return onHead(-1 + df * ct - du * st, 6 + df * st + du * ct, (s + fold * du * 0.34) * e, r); };
+  const ears = [-1, 1].map(e => ({ e, root: onHead(-0.5, 5, 5.2 * e), z: onHead(0, 10, 9 * e).z,
+    outer: [onHead(3.5, 8, 1.5 * e, 5), onHead(1, 3, 10 * e, 4.5), onHead(-6, 5, 6 * e, 5), onEar(-1.5, 25.5, 8.8, 1.1, e)],
+    inner: [onEar(3.2, 12.6, 5.8, 1.3, e), onEar(2.4, 10.8, 9.2, 1.2, e), onEar(-0.3, 20.8, 8.6, 0.6, e)] })).sort((a, b) => a.z - b.z);
+  for (const ear of ears) bones.push(Object.assign([h0, onHead(-1, 10, 6.5 * ear.e), ear.outer[3]], { tint: "#52c98b" }));
+  const head = [onHead(0, 1.5, -2.6, 11.2), onHead(0, 1.5, 2.6, 11.2), onHead(1.2, -2.6, -2.4 - (C.cheeks || 0), 10.4), onHead(1.2, -2.6, 2.4 + (C.cheeks || 0), 10.4)];
+  parts.push({ z: headZ, draw(color, grow) {
+    if (color) { for (const ear of ears) skin(ear.outer, color, grow); skin(head, color, grow); return; }
+    thinLine(() => skin([head[2], head[3]].map(c => ({ ...c, y: c.y + 0.9 })), C.shade));      // under the chin
+    for (const ear of ears) skin(ear.outer, C.fur);
+    skin(head, C.fur);
+    for (const ear of ears) {
+      if (C.ears) skin(ear.outer, fadeIn(C.ears[ear.e < 0 ? 0 : 1], ear.root, ear.outer[3], 0.2, 0.6), 2);      // colour grows towards the tip
+      const facing = headDir(1, 0, 0.35 * ear.e).z;
+      if (facing > 0.2) { g.globalAlpha = clamp((facing - 0.2) * 5, 0, 1) * clamp(1.25 - fold * 1.5, 0, 1); skin(ear.inner, C.pink); g.globalAlpha = 1; }
+    }
+    if (!color) face(p, onHead, headDir);
+  }});
+  // The same skeleton as simple tubes: the torso (with neck and head), and limbs that grow out of it
+  const tube = (a, b, ra, rb) => [a.x, a.y, b.x - a.x, b.y - a.y, ra, rb - ra];
+  const torso = [[tube(hip, chest, 11.2, 10)], [tube(chest, h0, 9, 8.6)], [tube(head[0], head[1], 11.2, 11.2), tube(head[2], head[3], 10.4, 10.4)]];
+  const limbs = [...legs, ...ears.map(e => { const root = onHead(-0.5, 5, 5.2 * e.e); return [tube(root, e.outer[3], 8.6, 1.2)]; }),
+    [0, 2, 4, 6, 8, 10, 12].map(i => tube(tail[i], tail[i + 2], tailWidth(i), tailWidth(i + 2)))];
+  return { outline: smoothSkin(torso, limbs), parts, bones, head: h0, mouth: onHead(11.6, -5, 0), paw: place(37, 3, p.feet[0][0] > p.feet[1][0] + 5 ? -6 : p.feet[1][0] > p.feet[0][0] + 5 ? 6 : 0) };
+}
+
+// Face details sit on the round head and get thinner as they turn away
+function face(p, onHead, headDir) {
+  const up = headDir(0, 1, 0), lean = Math.atan2(up.x, -up.y);          // so the face can be upside down
+  const spot = (az, el) => {
+    const n = [Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)], q = headDir(...n), o = onHead(n[0] * 11.4, n[1] * 12.4, n[2] * 13.7);
+    return { x: o.x, y: o.y, show: q.z, thin: Math.sqrt(Math.max(0.04, 1 - q.x * q.x)) };
+  };
+  const oval = (s, w, h, color) => { g.fillStyle = color; g.beginPath(); g.ellipse(s.x, s.y, w * s.thin, h, 0, 0, 7); g.fill(); };
+  for (const [az, el, w, h, tint] of C.head) patch(tint, (c, n) => spot(az + w * c, el + h * n));
+  const open = clamp(p.eye * (1 - cat.blink), 0, 1.15);
+  for (const e of [-1, 1]) {
+    const s = spot(0.42 * e, -0.06); if (s.show < 0.02) continue;
+    if (p.happy > 0.5) { g.strokeStyle = C.lid || C.pupil; g.lineWidth = 1.7; g.lineCap = "round"; g.beginPath(); g.ellipse(s.x, s.y + 1.5, 3.4 * s.thin, 2.8, lean, Math.PI + 0.25, TURN - 0.25); g.stroke(); }
+    else if (open > 0.25) {
+      oval(s, C.ring ? 3.6 : 4, (C.ring ? 3.8 : 4.6) * open, C.eye); oval({ ...s, x: s.x + gaze.x * s.thin, y: s.y + gaze.y }, C.ring ? 2.6 : 2.9, (C.ring ? 2.8 : 3.4) * open, C.ring ? C.fur : C.pupil);
+    } else { g.strokeStyle = C.lid || C.pupil; g.lineWidth = 1.5; g.lineCap = "round"; g.beginPath(); g.ellipse(s.x, s.y, 3.2 * s.thin, 1.9, lean, 0.2, Math.PI - 0.2); g.stroke(); }
+  }
+  if (p.mouth > 0.1 && !(cat.action && cat.action.wash) && headDir(1, 0, 0).z > -0.2) {                     // the mouth only shows for a meow
+    const fx = headDir(1, 0, 0).x, m = onHead(11.4, -5.5, 0);
+    g.fillStyle = "#8d4a50"; g.beginPath(); g.ellipse(m.x, m.y + 1, 2.2 * Math.sqrt(Math.max(0.15, 1 - fx * fx)), 2.7 * p.mouth, lean, 0, 7); g.fill();
+  }
+}
+
+// Little extras: impact lines, hearts, speech bubble
+function hitLines(paw, t) {
+  if (t <= 0 || t >= 0.18) return;
+  const k = t / 0.18; g.strokeStyle = C.pupil; g.lineWidth = 1.5; g.lineCap = "round"; g.globalAlpha = 1 - k;
+  for (let i = 0; i < 5; i++) { const a = i / 5 * TURN + 0.3, r = 5 + k * 6; g.beginPath(); g.moveTo(paw.x + Math.cos(a) * r, paw.y + Math.sin(a) * r * 0.7); g.lineTo(paw.x + Math.cos(a) * (r + 4), paw.y + Math.sin(a) * (r + 4) * 0.7); g.stroke(); }
+  g.globalAlpha = 1;
+}
+// The ball of yarn rolls away when the paw hits it, and comes back
+function drawYarn(t) {
+  const { path, r: radius, gone } = BALL; let i = 0; while (i < path.length - 2 && t > path[i + 1][0]) i++;
+  const [t0, f0] = path[i], [t1, f1] = path[i + 1], x = clamp((t - t0) / (t1 - t0), 0, 1), f = mix(f0, f1, f1 > f0 ? 1 - (1 - x) ** 2 : x * x * (3 - 2 * x));
+  const show = clamp(t / 0.2, 0, 1) * clamp((gone - t) / 0.25, 0, 1); if (show <= 0) return;
+  const q = place(f, radius, 0), from = place(BALL.path[0][1] - 5, 0.5, 9), floor = place(f, 0.5, 2), turn = f / radius;
+  g.save(); g.globalAlpha = show; g.lineCap = "round"; g.strokeStyle = "#e58a7b"; g.lineWidth = 1.3;
+  g.beginPath(); g.moveTo(from.x, from.y); g.bezierCurveTo(from.x + 6, from.y + 4, floor.x - 8, floor.y + 5, floor.x, floor.y); g.stroke();      // loose thread
+  g.translate(q.x, q.y); g.scale(show, show);
+  g.fillStyle = "#fff"; g.beginPath(); g.arc(0, 0, radius + 2.2, 0, TURN); g.fill(); g.fillStyle = "#ee9a8b"; g.beginPath(); g.arc(0, 0, radius, 0, TURN); g.fill();
+  g.clip(); g.rotate(turn * (Math.cos(cat.angle) >= 0 ? 1 : -1)); g.strokeStyle = "#d97a6b"; g.lineWidth = 0.9;
+  for (const k of [-4, -1.4, 1.2, 3.8]) { g.beginPath(); g.ellipse(k, 0, 2.6, radius + 1, 0.5, 0, TURN); g.stroke(); }
+  g.restore();
+}
+function extras(head, paw) {
+  if (cat.state === "carry") return hitLines(paw, cat.carryTime - CARRY_HIT);
+  const m = cat.action, t = cat.actionTime; if (!m) return;
+  if (m.hit) hitLines(paw, t - m.hit);
+  if (m.hearts && t > 0.3) for (let i = 0; i < 4; i++) {
+    const k = (t * 0.8 + i / 4) % 1, x = head.x + (i % 2 ? 1 : -1) * (13 + i * 3) + Math.sin(k * 6 + i) * 2, y = head.y - 12 - k * 26, z = 1 + (i % 3) * 0.25;
+    g.globalAlpha = Math.sin(k * Math.PI) * clamp((2.6 - t) * 4, 0, 1); g.fillStyle = "#e8747c"; g.beginPath(); g.moveTo(x, y + 3 * z);
+    g.bezierCurveTo(x - 6 * z, y - 1 * z, x - 2.5 * z, y - 5 * z, x, y - 1.6 * z); g.bezierCurveTo(x + 2.5 * z, y - 5 * z, x + 6 * z, y - 1 * z, x, y + 3 * z); g.fill();
+  }
+  if (m.bubble) {
+    const k = clamp(t / 0.12, 0, 1) * clamp((1.05 - t) / 0.12, 0, 1); g.save(); g.translate(head.x + 14, head.y - 32); g.scale(k, k);
+    g.fillStyle = "#fff"; g.strokeStyle = C.pupil; g.lineWidth = 1.3; g.beginPath(); g.ellipse(14, -5, 21, 9.5, 0, 0.75 * Math.PI, 2.62 * Math.PI); g.lineTo(-6, 9); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = C.pupil; g.font = "800 9px ui-rounded, sans-serif"; g.textAlign = "center"; g.fillText("MEOW!", 14, -1.8); g.restore();
+  }
+  g.globalAlpha = 1;
+}
+
+// ---------- Drawing: hold the mouse and drag ----------
+const DRAG_START = 7, DRAG_WAIT = APP ? 0.14 : 0,                // the app needs a moment to see if you are moving a file or window
+   PEN_DISTANCE = 34, CARRY_DISTANCE = 30, CARRY_HIT = 0.26, PEN_LENGTH = 27;         // pixels before a click becomes a drag; pencil place and size
+function stepDrawing(dt) {
+  const pen = cat.pen;
+  if (cat.held && (cat.held.time > 0 || Math.hypot(mouse.x - cat.held.x, mouse.y - cat.held.y) > DRAG_START)) cat.held.time += dt;
+  if (cat.held && !cat.drawing && (cat.carrying || cat.held.time > DRAG_WAIT)) {
+    const right = Math.cos(cat.angle) >= 0;                        // stays on its side, so it does not spin while you draw circles
+    cat.drawing = true; cat.action = null; cat.coast = null; cat.tired = false; clearTimeout(hold);
+    pen.facing = right ? 0.65 : Math.PI - 0.65; pen.paw = right ? 1 : 0;                                    // the paw closest to you
+  }
+  if (!cat.held) cat.drawing = cat.carrying = false;
+  cat.carryTime = cat.drawing && cat.carrying ? cat.carryTime + dt : 0;
+  const pencil = cat.drawing && !cat.carrying;
+  cat.pencil += ((pencil ? 1 : 0) - cat.pencil) * ease(pencil ? 16 : 40, dt); cat.push += ((cat.carrying ? 1 : 0) - cat.push) * ease(18, dt);
+  if (!cat.drawing) return;
+  // Where is the pointer on the floor, seen from the cat? The paw reaches for it
+  const x = (mouse.x - cat.x) / size, depth = (mouse.y - cat.y) / size / SIN, c = Math.cos(cat.angle), n = Math.sin(cat.angle), k = ease(35, dt);
+  pen.f += (clamp(x * c + depth * n, 24, 42) - pen.f) * k; pen.side += (clamp(depth * c - x * n, -16, 16) - pen.side) * k;
+}
+// ---------- Home: a soft bed in the bottom corner you choose ----------
+const HOME = { margin: 10, zone: 14, dwell: 0.18, leave: 0.3, runSpeed: 900, backSpeed: 1500, near: 66, asleepAfter: 2.4 };
+const BED = { w: 128, h: 118, x: 64, y: 86, reach: 54 };           // canvas of a bed, and the place of the cat in it
+const PHASE_TIME = { hop: 0.55, nest: 1.8, yawn: 1.5, leap: 0.5 };
+const pointer = { x: 420, y: 330 };                                // the real mouse. "mouse" is what the cat follows
+let bedsOn = true, bedsVisible = true, armed = true, waiting = 0;
+const layer = name => { const c = document.createElement("canvas"); c.className = name; document.body.append(c); return c; };
+const bed = { side: "right", x: 0, y: 0, back: layer("bedback"), front: layer("bedfront") };
+const bedFacing = () => bed.side === "left" ? 0.75 : Math.PI - 0.75;
+const bedShown = () => bedsOn && bedsVisible;
+// where = "left", "right" or "none"
+function setBed(where, visible) {
+  const moved = where !== "none" && where !== bed.side;
+  bedsOn = where !== "none"; bedsVisible = visible; if (moved) bed.side = where;
+  layoutBed();
+  if (!cat.home || (bedsOn && !moved)) return;
+  canvas.classList.remove("inside"); cat.air = 0; mouse.x = mouse.px = cat.x; mouse.y = mouse.py = cat.y;
+  if (bedsOn) goHome(true); else cat.home.phase = "back";             // the bed moved: walk over to the new place
+}
+function movePointer(x, y) { if (x !== pointer.x || y !== pointer.y) idle = 0; pointer.x = x; pointer.y = y; if (!cat.home && !cat.aside) { mouse.x = x; mouse.y = y; }
+  if (cat.aside && Math.hypot(x - cat.aside.at.x, y - cat.aside.at.y) > ASIDE.wake && cat.aside.phase !== "back") { cat.aside.phase = "back"; cat.action = null; }
+  if (cat.home && cat.home.film && Math.hypot(x - cat.home.film.x, y - cat.home.film.y) > ASIDE.wake) { cat.home.film = null; if (cat.home.phase === "go") cat.home.phase = "back"; else cat.home.leaveNow = true; }
+}
+
+// The window changed its size: a cat in its bed moves along with it
+function moveSleeper(dx, dy) {
+  const h = cat.home; if (!h || h.phase === "go" || h.phase === "back" || !Number.isFinite(dx + dy)) return;
+  cat.x += dx; cat.y += dy; if (h.from) { h.from.x += dx; h.from.y += dy; }
+}
+function layoutBed() {
+  const w = area.w || innerWidth, h = area.h || innerHeight, dpr = devicePixelRatio || 1;
+  const floor = APP ? 0 : document.getElementById("bar").offsetHeight + 30;
+  bed.x = area.x + (bed.side === "left" ? HOME.margin + BED.reach * size : w - HOME.margin - BED.reach * size);
+  bed.y = area.y + h - floor - 6 - 25 * size;
+  for (const [name, c] of [["back", bed.back], ["front", bed.front]]) {
+    c.hidden = !bedShown(); c.width = BED.w * size * dpr; c.height = BED.h * size * dpr;
+    Object.assign(c.style, { inset: "auto", left: bed.x - area.x - BED.x * size + "px", top: bed.y - area.y - BED.y * size + "px", width: BED.w * size + "px", height: BED.h * size + "px", transformOrigin: "50% 92%" });
+    const b = c.getContext("2d"); b.scale(size * dpr, size * dpr); b.translate(BED.x, BED.y); paintBed(b, name);
+  }
+}
+function whiteEdge(b, path) { b.strokeStyle = "#fff"; b.lineWidth = SETTINGS.outline * 2; b.lineJoin = "round"; b.stroke(path); b.fillStyle = "#fff"; b.fill(path); }
+function groundShadow(b, w) { b.save(); b.translate(0, 13); b.scale(w, 14); const q = b.createRadialGradient(0, 0, 0.6, 0, 0, 1); q.addColorStop(0, "rgba(80,60,60,.22)"); q.addColorStop(1, "rgba(80,60,60,0)"); b.fillStyle = q; b.beginPath(); b.arc(0, 0, 1, 0, TURN); b.fill(); b.restore(); }
+// A round, plump bed with soft folds. The two pictures come from the 3D model in the website project (src/mimeow/bed)
+const BED_PICTURES = { all: "data:image/webp;base64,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", front: "data:image/webp;base64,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ZNL7aoMLaT50A3jSfejaK560H566K2TBVXOZbBi61qonK4aus+LIkKvGMtkydG0VT+ZcdZXJorHrqXgy6qqlTHYNXUPFk2nXrp5M1g2rbh6ODBy6XoonI8euk3ohQ69dHzWTsdeujEz2DmtXRCabh7XroGYy/Nrlq5mMHzfZyoUGYHzK9fA0CMPaJarZ0UiMT2keFxqP902Ox4UGZbhvEjyyo5EZ7htvj+xogMZn56nmC43TcN86M4/saLjG+9Z5qI/saNiGmLd+pLrli6PxG+L9ufWf23KOjsZyjPm5bf2/bVvOl0hjO8YY89vntm3bI7+9xBhp+n/6f/p/+n/6f/p/+n/iGlZQOCAyHwAAEBkBnQEqAAPEAj4xGItEIiGikOusOCgDBLS3dANeM2zx8u3v/jgGkDgPufkf4f+V/vvfe7iPL+rBjcd0f0PPa6Z86//V/Xz3W/w7/Ef8/3AP0u9MHp1/ufoC/aH9wffa9G/+b9QD+0dQV6AHlx/vL8Jv9a/8fpUf//2AP/r6gH/w6c/y76Jf0r9F/Gf4f0irEL//18vuX+WztXo7whJR34dHmzVZsUFMCn25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25n25lasQqoZxkRq06jKaJ0w/j2KDecuLzPtzPtzKvS5p1k1bKLkfIK3Yl5D2w85cXPGbp1I8wQAHA0bD7rcJg58/GtXGEd0meugNZANEIGTcJKSYF9gFRq/MvbxivClHkYzrUpl6d3t3Yfk4w7hu3B7VFlnp5u8y/BKMdtM5sCnsvM+2cfbDHO6vJcOXwvx8/7ayKyvIWMZN19CRfSL3tB0fAM25n25n25npU90QGBBFyP0ZTRB8P/dn16DFm2Z+46nPILIjTlIXBTG5icuLzKqIR0amctcp5t/TrWlB2TqMC5fYmnFffzL3kO0F/J8voAaycxszs+2hHY8jFeFKPN5jlnLhNIa62m+wlVcybkZ+6Z34a+fw2YOrBeyyJpuciLxbVym1S4vqfSrEMjD2w85bgfdnagGeF/HYEXzgv0SBpUC8nGyFCd/lbiCNiwzxZI/eaVH6feHtIOFyzo51wCfg2tEuzSRxBZS5v3IfgqM66xrHr7txPt8B8AiXqEg5kgaOK66UvL50QIwFIRs0ISN+axed56cg13Bg1OdHxsGsnRuLVIx25n2zk+IL2XJrzL0ywsknerdoJhzPFMfjl4Au7uPiwMthUJkKpohMpn6FtWyeX0sutyaC9WNEt0CluBZOXKv2G4boNXSNo90n7KnxG3zxqKm/3gVciYgfw0TBxaL872+D3xShHoZH3gAMvmBdRAMxSZJv6Vv5nMBgj+0s4jyQPtaq0K7DtIDsFMMsPydUUVJ8HZeZWOplXd8geA9zKd64hUA4X9+8NUYGhkLqeDqZR3M7/mXLY8coTd1IA65WW73j1KP5R30nXRXkYNuBlQCvRq4OzGQYDRtG/cKj8ZPIQPoqOwMerwgHK+q7OBoBtotfyudvzVsgH3o+gGQb6UpGOcV9zCwpPF3X6lEQryNTF83OUsXmfbkg/3bXc0ZJ59enEVy+8iFrwPINMAenSPMhF18FvI7aQWfVimJxiibRwOBzoOzzNgbWyLi33jtX27eA/0k7mk9gpT6vxgHuzLzrKCJDToFDYOU/w+c+SGZrRgwlJkRw3kKUi5cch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" };
+const bedArt = Object.fromEntries(Object.entries(BED_PICTURES).filter(([, data]) => data).map(([name, data]) => { const p = new Image(); p.onload = () => layoutBed(); p.src = data; return [name, p]; }));
+const ready = p => p && p.complete && p.naturalWidth;
+let bedShape = null;                                                  // the bed in plain white, for the sticker edge
+function whiteBed() {
+  if (bedShape) return bedShape;
+  bedShape = document.createElement("canvas"); bedShape.width = bedArt.all.naturalWidth; bedShape.height = bedArt.all.naturalHeight;
+  const c = bedShape.getContext("2d"); c.drawImage(bedArt.all, 0, 0); c.globalCompositeOperation = "source-in"; c.fillStyle = "#fff"; c.fillRect(0, 0, bedShape.width, bedShape.height); return bedShape;
+}
+function paintBed(b, layer) {
+  const art = layer === "back" ? bedArt.all : bedArt.front; if (!ready(art)) return;
+  const draw = (picture, x = 0, y = 0) => b.drawImage(picture, x - BED.x, y - BED.y, BED.w, BED.h); b.imageSmoothingQuality = "high";
+  if (layer === "back") { groundShadow(b, 62); for (let i = 0; i < 32; i++) draw(whiteBed(), Math.cos(i / 32 * TURN) * SETTINGS.outline, Math.sin(i / 32 * TURN) * SETTINGS.outline); }
+  draw(art);
+}
+const squash = () => { for (const c of [bed.back, bed.front]) c.animate([{ transform: "scale(1, 1)" }, { transform: "scale(1.05, 0.88)" }, { transform: "scale(0.98, 1.04)" }, { transform: "scale(1, 1)" }], { duration: 480, easing: "ease-out" }); };
+
+// ---------- A video plays under the mouse: step aside, come back when the mouse moves ----------
+const ASIDE = { speed: 650, wake: 6, near: 5, patience: 6, wait: 1.2, pause: 1.8, stroll: 230, hide: 12 };       // pixels per second; pixels the mouse must move; seconds
+const GAMES = ["Yarn ball", "Wash"];                                // from last to first: wash while waiting, then the ball, then bed
+// edge = full screen: only peek in from the side, no games, and later leave the film alone completely
+function stepAside(x, y, face, edge = false) {
+  if (cat.home || cat.held) return;
+  if (cat.aside && cat.aside.phase !== "back" && Math.hypot(cat.aside.asked.x - x, cat.aside.asked.y - y) < 20) return;
+  cat.aside = { x, y, asked: { x, y }, face, edge, phase: "go", since: cat.time, at: { ...pointer }, next: 0, games: [...GAMES] }; cat.rolling = false;
+}
+// Nobody touched the mouse for a while: walk to bed. It comes back as soon as the mouse moves
+let idle = 0;
+function stepIdle(dt) {
+  if (cat.home || cat.aside || cat.held || cat.drawing || cat.rolling || cat.action) { idle = 0; return; }
+  idle += dt; if (idle > SETTINGS.homeAfter) { idle = 0; napDuringFilm(); }
+}
+function napDuringFilm() { if (cat.home || cat.held || !bedShown()) return; cat.aside = null; goHome(true); cat.home.film = { ...pointer }; }
+function followAside(dt) {
+  const a = cat.aside; if (!a) return;
+  if (a.phase === "back") { if (lead(pointer.x, pointer.y, HOME.backSpeed, dt) < 3) cat.aside = null; return; }
+  if (a.phase === "there") cat.angle += wrap(a.face - cat.angle) * ease(5, dt);
+  // The cat stands a little behind the point it follows, so aim a little further
+  const d = SETTINGS.distance * size, x = a.x + Math.cos(cat.angle) * d, y = a.y + Math.sin(cat.angle) * d * SIN + 2 * size;
+  if (a.phase === "there") {
+    mouse.x = mouse.px = x; mouse.y = mouse.py = y;
+    if (cat.action || cat.time < a.next) { if (cat.action) a.next = cat.time + ASIDE.pause; return; }
+    if (a.edge) { if (!a.hidden) { a.hidden = true; a.x += (Math.cos(a.face) > 0 ? -1 : 1) * 50 * size; a.phase = "go"; a.since = cat.time; } }
+    else if (a.games.length) play(a.games.pop());
+    else napDuringFilm();                                              // tired of playing: walk to bed
+    return;
+  }
+  lead(x, y, ASIDE.speed, dt);
+  if (Math.hypot(cat.x - a.x, cat.y - a.y) < ASIDE.near || cat.time - a.since > ASIDE.patience) { a.phase = "there"; a.next = cat.time + (a.edge ? ASIDE.hide : ASIDE.wait); }
+}
+
+// The mouse is "at the bed" when it is over it, or in the corner next to it
+function inBed() {
+  const z = HOME.zone, side = bed.side === "left" ? bed.x - pointer.x : pointer.x - bed.x;
+  return side > -BED.reach * size - z && side < BED.reach * size + HOME.margin + 2 && pointer.y > bed.y - 48 * size - z && pointer.y < bed.y + 25 * size + 40;
+}
+const tellApp = home => { try { webkit.messageHandlers.home.postMessage(home); } catch {} };
+function goHome(called = false) { cat.aside = null; cat.home = { called, phase: "go", since: cat.time, outside: 0, left: false, inside: 0 }; cat.action = null; cat.rolling = false; cat.tired = false; clearTimeout(hold); cat.held = null; tellApp(true); }
+function phase(name) { const h = cat.home; h.phase = name; h.since = cat.time; h.from = { x: cat.x, y: cat.y, angle: cat.angle }; cat.still = 0; }
+function wake() { const h = cat.home; if (h && (h.phase === "curl" || h.phase === "nest")) phase(h.phase === "curl" && cat.time - h.since > 1 ? "yawn" : "leap"); }
+function endHome() { canvas.hidden = false; cat.home = null; armed = false; mouse.px = mouse.x; mouse.py = mouse.y; tellApp(false); }
+const soft = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+// Lead the cat to a place, with normal running
+function lead(x, y, speed, dt) { const dx = x - mouse.x, dy = y - mouse.y, d = Math.hypot(dx, dy), k = d > speed * dt ? speed * dt / d : 1; mouse.x += dx * k; mouse.y += dy * k; return d * (1 - k); }
+
+// Returns true while the cat is busy in its bed. Then the normal following is switched off
+function stepHome(dt) {
+  const h = cat.home;
+  if (!h) {
+    const at = bedShown() && inBed(); if (!at) armed = true;
+    waiting = at && armed && !cat.aside && !cat.held && !cat.drawing ? waiting + dt : 0;
+    if (waiting > HOME.dwell) { waiting = 0; goHome(); }
+    return false;
+  }
+  const here = bedShown() && inBed(), t = cat.time - h.since;
+  canvas.hidden = h.phase === "curl" && !bedsVisible;                      // asleep during a full-screen film: hidden with its bed
+  h.outside = here ? 0 : h.outside + dt; if (!here) h.left = true;
+  h.inside = here && h.left ? h.inside + dt : 0;
+  const awake = h.phase === "go" || h.phase === "hop" || h.phase === "nest" || (h.phase === "curl" && t < HOME.asleepAfter);
+  const leaving = h.leaveNow || !h.called && awake && h.outside > HOME.leave;                                    // not asleep yet: it follows you out again
+  if (h.phase === "go") {
+    if (leaving) { h.phase = "back"; return false; }
+    lead(bed.x, bed.y, h.film ? ASIDE.stroll : HOME.runSpeed, dt);
+    if (Math.hypot(cat.x - bed.x, (cat.y - bed.y) * 1.5) < HOME.near * size) phase("hop"); else return false;
+  }
+  if (h.phase === "back") { if (lead(pointer.x, pointer.y, HOME.backSpeed, dt) < 3) endHome(); return false; }
+
+  const now = cat.time - h.since, x = now / (PHASE_TIME[h.phase] || 1), turn = (to, k) => { cat.angle = h.from.angle + wrap(to - h.from.angle) * k; };
+  cat.speed = cat.gallop = cat.phaseSpeed = cat.cruise = 0; cat.coast = null; cat.state = h.phase === "leap" ? "hop" : h.phase; mouse.vx = mouse.vy = mouse.sx = mouse.sy = 0; cat.air = 0;
+  let look = 0;
+  if (h.phase === "hop") {
+    const k = soft((x - 0.28) / 0.6);
+    cat.air = Math.sin(clamp((x - 0.28) / 0.6, 0, 1) * Math.PI) * 26;
+    turn(Math.atan2((bed.y - h.from.y) / SIN, bed.x - h.from.x), soft(x * 3));
+    cat.x = mix(h.from.x, bed.x, k); cat.y = mix(h.from.y, bed.y, k); canvas.classList.toggle("inside", k > 0.55);
+    if (x > 0.86 && !h.landed) { h.landed = true; squash(); }
+    if (x >= 1) phase("nest");
+  } else if (h.phase === "nest") {                                          // cats turn around before they lie down
+    const k = soft(x); cat.angle = h.from.angle + (wrap(bedFacing() - h.from.angle) + (bed.side === "left" ? TURN : -TURN)) * k; cat.phaseSpeed = 11 * Math.sin(clamp(x, 0, 1) * Math.PI);
+    if (leaving) phase("leap"); else if (x >= 1) phase("curl");
+  } else if (h.phase === "curl") {
+    look = clamp(wrap(Math.PI / 2 - cat.angle), -0.75, 0.75); cat.still += dt;
+    if (leaving) phase("leap"); else if (now > HOME.asleepAfter && h.inside > HOME.dwell) phase("yawn");      // you came back: good morning!
+    if (h.leaveNow) h.leaveNow = false;
+  } else if (h.phase === "yawn") {
+    look = clamp(wrap(Math.PI / 2 - cat.angle), -0.5, 0.5); if (x >= 1) phase("leap");
+  } else if (h.phase === "leap") {
+    const k = soft((x - 0.25) / 0.65), side = bed.side === "left" ? 1 : -1; cat.air = Math.sin(clamp((x - 0.25) / 0.65, 0, 1) * Math.PI) * 24;
+    turn(side > 0 ? 0.15 : Math.PI - 0.15, soft(x * 3)); cat.x = h.from.x + side * 88 * size * k; cat.y = h.from.y; canvas.classList.toggle("inside", k < 0.45);
+    if (x > 0.3 && h.landed) { h.landed = false; squash(); }
+    if (x >= 1) { mouse.x = mouse.px = cat.x + side * SETTINGS.distance * size; mouse.y = mouse.py = cat.y + 2 * size; h.phase = "back"; }
+  }
+  cat.phase += cat.phaseSpeed * dt; cat.look += (look - cat.look) * ease(5, dt);
+  const asleep = h.phase === "curl" && now > 1.2; for (const n in weight) weight[n] += ((n === "sleep" ? asleep : 0) - weight[n]) * ease(4, dt);
+  const b = cat.time % 3.7; cat.blink = !asleep && b < 0.2 ? Math.sin(b / 0.2 * Math.PI) ** 2 : 0;
+  return true;
+}
+const CUSHION = 6;                                                    // the cat lies this high in its bed
+function homePose(name) {
+  const t = cat.time - cat.home.since, p = cat.phase;
+  const foot = (base, shift, lift) => [base + 5 * Math.cos(p + shift), Math.max(0, -Math.sin(p + shift)) * lift];
+  const steps = lift => [foot(12, 0, lift), foot(12, Math.PI, lift), foot(-11, Math.PI * 1.5, lift), foot(-11, Math.PI / 2, lift)];
+  if (name === "hop") return unflat(track(HOP, t));
+  const onCushion = pose => ({ ...pose, hip: [pose.hip[0], pose.hip[1] + CUSHION], chest: [pose.chest[0], pose.chest[1] + CUSHION], head: [pose.head[0], pose.head[1] + CUSHION], feet: pose.feet.map(([f, u]) => [f, u + CUSHION]) });
+  if (name === "nest") { const knead = Math.sin(p * 2) * 0.8; return onCushion({ ...K.crouch, hip: [-11, 20 + knead], chest: [9, 19 - knead], head: [16, 31], feet: steps(5), tail: 0.3, curl: 0.05, sway: 1.2, nod: -0.15 }); }
+  if (name === "curl") {
+    const breathe = Math.sin(cat.time * 1.7), twitch = Math.max(0, Math.sin(cat.time * 0.7) - 0.985) * 40 * Math.abs(Math.sin(cat.time * 22));
+    return onCushion({ ...K.ball, hip: [-10, 11.5 + breathe * 0.8], chest: [3, 11 + breathe * 0.6], head: [11, 12 + breathe * 0.25], feet: [[9, 0], [9, 0], [-1, 0], [-1, 0]], tail: 0, curl: 0, sway: 2.5, eye: 0, nod: -0.05, ears: 0.12 + twitch * 0.3 });
+  }
+  if (name === "yawn") return unflat(track(YAWN, t));
+  return null;
+}
+
+// ---------- Rolling: goes on as long as you scroll ----------
+const ROLL_SPEED = 12, KEEP_ROLLING = 0.22, LANDING = 5;           // radians per second; seconds after the last scroll; where in the turn it may stand up
+function scroll() {
+  if (cat.home || cat.aside || cat.drawing || (cat.action && cat.action !== MOVES.Roll)) return;
+  if (!cat.rolling) { cat.rolling = true; cat.rollStart = cat.time; cat.action = null; cat.coast = null; cat.tired = false; }
+  cat.scrollLeft = KEEP_ROLLING;
+}
+function stepRolling(dt) {
+  if (!cat.rolling) return;
+  cat.scrollLeft -= dt;
+  const angle = (cat.time - cat.rollStart) * ROLL_SPEED % TURN;     // always finishes the turn, so it lands on its feet
+  if (cat.action || cat.drawing || (cat.scrollLeft <= 0 && angle > LANDING)) cat.rolling = false;
+}
+function drawPencil(bones) {
+  if (cat.pencil < 0.08) return;
+  const paw = bones[cat.pen.paw][3], tip = place(cat.pen.f, 0, cat.pen.side), a = Math.atan2(paw.y - 1 - tip.y, paw.x - tip.x), l = PEN_LENGTH;
+  g.save(); g.translate(mix(paw.x, tip.x, cat.pencil), mix(paw.y, tip.y, cat.pencil)); g.rotate(a);      // disappears into the paw
+  g.scale(cat.pencil, cat.pencil); g.lineJoin = "round";
+  const shape = () => { g.beginPath(); g.moveTo(0, 0); g.lineTo(6, -2.5); g.lineTo(l, -2.5); g.lineTo(l, 2.5); g.lineTo(6, 2.5); g.closePath(); };
+  shape(); g.strokeStyle = "#fff"; g.lineWidth = 4; g.stroke();
+  shape(); g.fillStyle = "#f2cfa2"; g.fill();                                                               // wood
+  g.fillStyle = C.pupil; g.beginPath(); g.moveTo(0, 0); g.lineTo(2.6, -1.1); g.lineTo(2.6, 1.1); g.fill();   // lead
+  g.fillStyle = "#f6bd3b"; g.fillRect(6, -2.5, l - 11, 5); g.fillStyle = "#e09f22"; g.fillRect(6, 0.8, l - 11, 1.7);
+  g.fillStyle = "#c9ccd2"; g.fillRect(l - 5, -2.5, 2, 5); g.fillStyle = "#ee9a94"; g.fillRect(l - 3, -2.5, 3, 5);
+  g.restore();
+  drawArm(bones[cat.pen.paw], clamp(cat.pencil * 1.5, 0, 1));                                               // the arm lies over the pencil, so it really holds it
+}
+// An arm on top of everything, in the same fur as the rest
+function drawArm([, knee, heel, toe], alpha) {
+  const w = SETTINGS.pawTip, arm = (paint, more) => { skin([at(knee, 5), at(heel, w + 0.9)], paint, more); skin([at(heel, w + 0.9), at(toe, w)], paint, more); };
+  g.globalAlpha = alpha; arm(C.fur, 0); if (C.paw !== C.fur) arm(fadeIn(C.paw, knee, heel, 0.45, 0.85), 0.3); g.globalAlpha = 1;
+}
+function drawWashing({ bones, mouth }, p) {
+  const paw = cat.mirror > 0 ? 1 : 0, height = p.feet[paw][1]; if (!cat.action || !cat.action.wash || height < 14) return;
+  const line = bones[paw], [, knee, heel, toe] = line, w = SETTINGS.pawTip;
+  g.globalAlpha = 0.5 * clamp((height - 14) / 8, 0, 1); skin([at(knee, 5), at(heel, w + 0.9)], C.shade, 0.7); skin([at(heel, w + 0.9), at(toe, w)], C.shade, 0.7);      // thin line, so you see the paw in front of the face
+  drawArm(line, clamp((height - 14) / 8, 0, 1));
+  if (p.mouth > 0.3) { const a = Math.atan2(toe.y - mouth.y, toe.x - mouth.x); g.save(); g.translate(mouth.x, mouth.y); g.rotate(a); g.fillStyle = "#ee8f92"; g.beginPath(); g.ellipse(2.2 * p.mouth, 0, 3.2 * p.mouth, 1.7, 0, 0, TURN); g.fill(); g.restore(); }      // tongue
+}
+
+// ---------- Movement: the cat is the cursor ----------
+function step(dt) {
+  cat.time += dt; stepMove(dt);
+  if (stepHome(dt)) return connect(dt);
+  followAside(dt); stepIdle(dt);
+  // How fast is the mouse itself moving? One quick measurement, and one calm one for slow movement
+  const raw = [(mouse.x - mouse.px) / dt, (mouse.y - mouse.py) / dt], quick = ease(30, dt); let calm = ease(7, dt);
+  mouse.vx += (raw[0] - mouse.vx) * quick; mouse.vy += (raw[1] - mouse.vy) * quick;
+  if (Math.hypot(mouse.sx, mouse.sy) > 100 && Math.hypot(mouse.vx, mouse.vy) < 60) calm = ease(28, dt);   // sudden stop: react at once
+  mouse.sx += (raw[0] - mouse.sx) * calm; mouse.sy += (raw[1] - mouse.sy) * calm;
+  mouse.px = mouse.x; mouse.py = mouse.y;
+  const fast = Math.hypot(mouse.vx, mouse.vy) > 220, vx = fast ? mouse.vx : mouse.sx, vy = fast ? mouse.vy : mouse.sy;
+  const speed = cat.speed = Math.hypot(vx, vy), moving = speed > (cat.still === 0 ? 10 : 16);
+  if (moving && cat.state === "sleep") cat.tired = true;                 // after waking up it wants to stretch
+  stepDrawing(dt); stepRolling(dt);
+  // Turn to where the mouse goes (the camera squashes "down", so undo that)
+  if (cat.drawing) cat.angle += wrap(cat.pen.facing - cat.angle) * ease(10, dt);
+  else if (moving) cat.angle += wrap(Math.atan2(vy / SIN, vx) - cat.angle) * ease(SETTINGS.turn * clamp(speed / 250, 0.2, 1), dt);
+  // Stay right behind the pointer dot
+  const d = (cat.carrying ? CARRY_DISTANCE : cat.drawing ? PEN_DISTANCE : SETTINGS.distance) * size, tx = mouse.x - Math.cos(cat.angle) * d, ty = mouse.y - Math.sin(cat.angle) * d * SIN - (cat.drawing ? 0 : 2 * size);
+  const stick = ease(cat.drawing ? 36 : cat.quiet > 0 && cat.cruise > 6 ? 10 : mix(10, SETTINGS.follow, clamp(speed / 300, 0, 1)), dt), mx = (tx - cat.x) * stick, my = (ty - cat.y) * stick;
+  cat.x += mx; cat.y += my;
+  // Steps follow the real distance, so the feet do not slide on the ground
+  const stride = { sneak: 7, walk: 8 }[cat.state] || 14;
+  // Faster mouse = faster legs. It only levels off near legSpeed, where legs would become a blur
+  const top = SETTINGS.legSpeed, pace = Math.hypot(mx, my / SIN) / dt / (stride * size);
+  cat.quiet = raw[0] || raw[1] ? 0 : cat.quiet + dt;
+  cat.phaseSpeed = top * (1 - Math.exp(-pace / top));
+  // Remember the rhythm of the legs. When the mouse stops, they keep that rhythm and slowly run out
+  if (cat.quiet === 0) cat.cruise += (cat.phaseSpeed - cat.cruise) * ease(12, dt);
+  if (cat.coast && (cat.action || (cat.quiet === 0 && Math.hypot(mouse.vx, mouse.vy) > 60))) cat.coast = null;
+  if (!cat.coast && !cat.action && !cat.rolling && cat.quiet > 0.045 && (cat.state === "run" || cat.state === "walk")) cat.coast = { t: 0, from: cat.state, time: cat.state === "run" ? 1 : 0.7, speed: Math.min(cat.cruise, 26) };
+  if (cat.coast) { cat.coast.t += dt; cat.phaseSpeed = cat.coast.speed * Math.max(0, 1 - cat.coast.t / cat.coast.time) ** 1.4; if (cat.coast.t >= cat.coast.time) cat.coast = null; }
+  else if (cat.quiet > 0 && (cat.state === "run" || cat.state === "walk")) cat.phaseSpeed = Math.max(cat.phaseSpeed, Math.min(cat.cruise, 26));
+  if (cat.drawing && mx * Math.cos(cat.angle) < 0) cat.phaseSpeed *= -1;                 // walks backwards when you draw backwards
+  cat.phase += cat.phaseSpeed * dt;
+  cat.gallop += (clamp((speed - 300) / 1300, 0, 1) - cat.gallop) * ease(10, dt);      // 0 = easy run, 1 = full sprint
+  cat.still = moving || cat.drawing || cat.rolling ? 0 : cat.still + dt;
+  if (cat.tired && cat.still > 0.5) { cat.tired = false; play("Stretch"); }
+  cat.state = cat.drawing ? (cat.carrying ? "carry" : "draw") : cat.rolling ? "roll" : cat.coast ? "slow" : moving ? (speed > (cat.state === "run" ? 220 : 320) ? "run" : speed > (cat.state === "sneak" ? 130 : 95) ? "walk" : "sneak") : cat.still > SETTINGS.sleepAfter ? "sleep" : cat.still > SETTINGS.sitAfter ? "sit" : "idle";
+  // When resting it turns its face a little towards you
+  const toYou = clamp(wrap(Math.PI / 2 - cat.angle), -0.7, 0.7);
+  const curious = cat.state === "sit" ? Math.sin(cat.time * 0.9) * 0.35 : 0;         // looks around while sitting
+  const toPen = clamp(Math.atan2(cat.pen.side, cat.pen.f - 12), -0.5, 0.5);
+  cat.look += ((cat.drawing ? toPen : moving || cat.spin ? 0 : toYou + curious) - cat.look) * ease(7, dt);
+  for (const n in weight) weight[n] += ((n === cat.state ? 1 : 0) - weight[n]) * ease(cat.state === "run" ? 20 : moving ? 10 : cat.state === "idle" ? 10 : 4, dt);
+  const b = cat.time % 3.7; cat.blink = b < 0.2 ? Math.sin(b / 0.2 * Math.PI) ** 2 : 0;
+  connect(dt);
+}
+
+// ---------- Drawing ----------
+function draw() {
+  const dpr = devicePixelRatio || 1;
+  let px = cat.x, py = cat.y;
+  if (APP) {
+    const want = Math.ceil(230 * size); if (box !== want || canvas.width !== want * dpr) { box = want; canvas.width = canvas.height = box * dpr; canvas.style.width = canvas.style.height = box + "px"; }
+    const left = Math.round((cat.x - area.x - box / 2) * dpr) / dpr, top = Math.round((cat.y - area.y - box * 0.66) * dpr) / dpr;
+    canvas.style.transform = `translate3d(${left}px, ${top}px, 0)`; px = cat.x - area.x - left; py = cat.y - area.y - top;
+  }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height);
+  const lx = mouse.x - cat.x - Math.cos(cat.angle) * 19 * size, ly = mouse.y - cat.y + 26 * size, ll = Math.hypot(lx, ly) || 1;
+  gaze.x = lx / ll * 0.7; gaze.y = ly / ll * 0.7;                         // eyes on the dot
+  g.save(); g.translate(px, py); g.scale(size, size); paintScene(); g.restore();
+  if (APP) return;                                                       // the Mac arrow is visible there
+  g.fillStyle = "#fff"; g.beginPath(); g.arc(mouse.x, mouse.y, 5, 0, 7); g.fill();          // the exact click point
+  g.fillStyle = C.pupil; g.beginPath(); g.arc(mouse.x, mouse.y, 3, 0, 7); g.fill();
+}
+// The cat with its shadow, toys and dreams, standing at 0, 0. The website uses this too
+function paintScene() {
+  const cat3d = build(showPose(body.shown)), { bones, head, paw } = cat3d;
+  // Fast legs: also draw where they were between the last picture and this one, like motion blur in a film
+  const blur = clamp((cat.phaseSpeed - 16) / 20, 0, 1) * (cat.state === "run" ? 1 : 0), ghosts = [];
+  if (blur > 0.05) for (const [k, alpha] of [[0.35, 0.3], [0.7, 0.5]]) ghosts.push([build(showPose(body.before.map((a, i) => i >= SPIN ? body.shown[i] : mix(a, body.shown[i], k)))).parts.filter(q => q.leg), alpha * blur]);
+  g.save(); g.translate(2, 3); g.scale(26 + 9 * Math.abs(Math.cos(cat.angle)), 14 + 7 * Math.abs(Math.sin(cat.angle)));
+  const soft = g.createRadialGradient(0, 0, 0.35, 0, 0, 1); soft.addColorStop(0, "rgba(80,60,60,.2)"); soft.addColorStop(1, "rgba(80,60,60,0)");
+  g.fillStyle = soft; g.beginPath(); g.arc(0, 0, 1, 0, 7); g.fill(); g.restore();
+  const yarn = cat.action && cat.action.yarn, behind = Math.sin(cat.angle) < 0;
+  if (yarn && behind) drawYarn(cat.actionTime);
+  g.translate(0, -cat.air);                                              // in the air while it jumps into bed
+  paintCat(cat3d, SETTINGS.outline, () => {
+    for (const [legs, alpha] of ghosts) { g.globalAlpha = alpha; for (const leg of legs) leg.draw("#fff", SETTINGS.outline); }
+    for (const [legs, alpha] of ghosts) { g.globalAlpha = alpha; for (const leg of legs) leg.draw(C.shade, 0); }
+    g.globalAlpha = 1;
+  });
+  if (yarn && !behind) drawYarn(cat.actionTime);
+  drawPencil(bones);
+  drawWashing(cat3d, unflat(body.shown));
+  extras(head, paw);
+  if (weight.sleep > 0.6 && !cat.action) for (let i = 0; i < 3; i++) {
+    const a = (cat.time * 0.4 + i / 3) % 1, h = { x: head.x, y: head.y - 14 };
+    g.globalAlpha = Math.sin(a * Math.PI) * (weight.sleep - 0.6) * 2.5; g.fillStyle = C.line; g.font = `700 ${7 + a * 6}px ui-rounded, sans-serif`;
+    g.fillText("z", h.x + 12 + a * 12, h.y - 6 - a * 24); g.globalAlpha = 1;
+  }
+  if (showBones) for (const line of bones) {
+    g.strokeStyle = line.tint; g.lineWidth = 1.4; g.beginPath(); line.forEach((q, i) => i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)); g.stroke();
+    for (const q of line) { g.fillStyle = "#fff"; g.beginPath(); g.arc(q.x, q.y, 1.6, 0, 7); g.fill(); g.stroke(); }
+  }
+}
+let last = performance.now();
+let skipped = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  // Save battery in the app: fewer pictures while the cat rests
+  const rest = APP && !cat.action && cat.still > 1 ? (cat.state === "curl" ? 3 : cat.state === "sleep" && cat.still > SETTINGS.sleepAfter + 2 ? 3 : 1) : 0;
+  if (skipped++ < rest) return; skipped = 0;
+  const dt = clamp((now - last) / 1000, 0.001, 0.07); last = now; step(dt); draw();
+}
+
+function resize() { if (APP) return; const d = devicePixelRatio || 1; canvas.width = innerWidth * d; canvas.height = innerHeight * d; canvas.style.width = innerWidth + "px"; canvas.style.height = innerHeight + "px"; }
+addEventListener("resize", resize); resize(); addEventListener("resize", () => { if (!APP) layoutBed(); });
+addEventListener("pointermove", e => movePointer(e.clientX, e.clientY));
+let hold = 0;
+const PURR_AFTER = 650;
+function tap(button) {
+  if (button === 2) play("Both paws");
+  else play(cat.paw++ % 2 ? "Left paw" : "Right paw");
+}
+// Pressing alone does nothing yet: it can become a click, a drag, or a long hold
+function press(button) {
+  if (cat.aside) return;
+  if (cat.home) { if (cat.home.phase === "curl" && inBed()) wake(); return; }
+  if (button !== 0) return tap(button);
+  const held = cat.held = { x: mouse.x, y: mouse.y, time: 0, purred: false };
+  clearTimeout(hold); hold = setTimeout(() => { if (cat.held === held && held.time === 0) { held.purred = true; play("Purr"); } }, PURR_AFTER);      // press and hold still = purr
+}
+function release() {
+  const held = cat.held; clearTimeout(hold); cat.held = null;
+  if (held && held.time === 0 && !held.purred && !cat.carrying) tap(0);                // let go without moving = a real click
+}
+addEventListener("pointerdown", e => { if (!e.target.closest("#bar")) press(e.button); });
+addEventListener("pointerup", release); addEventListener("pointercancel", release);
+// The Mac app talks to the cat through these
+window.mimeow = {
+  start(x, y) { pointer.x = x; pointer.y = y; mouse.x = mouse.px = x; mouse.y = mouse.py = y; cat.x = x - 40; cat.y = y; },
+  move: movePointer, area(x, y, w, h) { const was = { x: bed.x, y: bed.y }; area = { x, y, w, h }; layoutBed(); moveSleeper(bed.x - was.x, bed.y - was.y); },
+  aside: stepAside, nap: napDuringFilm, bed: setBed, goHome() { if (bedShown() && !cat.home) goHome(true); }, wake,
+  press, release, scroll, carry() { if (cat.held) cat.carrying = true; },                           // you move a file or window: press on it with both paws
+  play: name => { if (!cat.drawing) play(name); }, coat: name => choose(COATS[name] ? name : "MiMeow"), size: n => { size = n; layoutBed(); },
+  times(sit, sleep, home) { Object.assign(SETTINGS, { sitAfter: sit, sleepAfter: sleep, homeAfter: home }); },      // seconds without moving the mouse coats: () => Object.keys(COATS), moves: () => Object.keys(MOVES),
+  state: () => JSON.stringify({ state: cat.state, x: Math.round(cat.x), y: Math.round(cat.y), move: Object.keys(MOVES).find(k => MOVES[k] === cat.action) || "" }),
+  icon() {                                                                             // app icon, drawn by the cat itself
+    const c = document.createElement("canvas"), keep = [C, cat.angle, cat.look]; c.width = c.height = 1024; g = c.getContext("2d");
+    const back = g.createLinearGradient(0, 100, 0, 924); back.addColorStop(0, "#fbe6cf"); back.addColorStop(1, "#f2c9a4"); g.fillStyle = back; g.beginPath(); g.roundRect(100, 100, 824, 824, 186); g.fill(); g.clip();
+    g.translate(560, 765); g.scale(8.7, 8.7); C = COATS["MiMeow"]; cat.angle = 1.15; cat.look = 0; gaze.x = gaze.y = 0; paintCat(build(showPose(flat(pose("sit")))), 3);
+    g = screen; [C, cat.angle, cat.look] = keep; return c.toDataURL("image/png");
+  },
+};
+addEventListener("contextmenu", e => e.preventDefault());
+addEventListener("wheel", scroll, { passive: true });
+addEventListener("keydown", e => { if (!e.repeat && !e.metaKey && !e.ctrlKey && cat.action !== MOVES.Meow) play("Meow"); });
+// One small sitting cat per coat, drawn with the same code
+function portrait(name) {
+  const box = document.createElement("canvas"), d = 2, keep = [C, cat.angle, cat.look, cat.spin, cat.roll, cat.tumble]; box.width = 54 * d; box.height = 58 * d; box.style = "width:54px;height:58px;position:static;display:block";
+  gaze.x = gaze.y = 0; g = box.getContext("2d"); g.scale(d, d); g.translate(31, 51); g.scale(0.78, 0.78);
+  C = COATS[name]; cat.angle = 1.2; cat.look = 0; cat.spin = cat.roll = cat.tumble = 0;
+  paintCat(build(showPose(flat(pose("sit")))), 2.8);
+  g = screen; [C, cat.angle, cat.look, cat.spin, cat.roll, cat.tumble] = keep; return box;
+}
+const coatBox = document.getElementById("coats");
+function choose(name) { C = COATS[name]; for (const b of coatBox.children) b.setAttribute("aria-pressed", b.dataset.name === name); try { localStorage.coat = name; } catch {} }
+for (const name in COATS) { const b = document.createElement("button"); b.dataset.name = name; b.append(portrait(name), name); b.onclick = () => { choose(name); b.blur(); }; coatBox.append(b); }
+layoutBed();
+let saved; try { saved = localStorage.coat; } catch {} choose(COATS[saved] ? saved : "MiMeow");
+for (const name in MOVES) { const b = document.createElement("button"); b.textContent = name; b.onclick = () => { play(name); b.blur(); }; document.getElementById("moves").append(b); }
+document.getElementById("size").oninput = e => size = +e.target.value;
+document.getElementById("bones").onchange = e => showBones = e.target.checked;
+requestAnimationFrame(loop);
+</script>
+</html>

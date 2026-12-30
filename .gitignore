@@ -1,0 +1,6 @@
+.DS_Store
+app/build/
+old-*
+good-v15.html
+long-legs-v5.html
+*.pem

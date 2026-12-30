@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "MiMeow",
+  "version": "1.0",
+  "description": "Tells the MiMeow cat on this Mac where a video is playing, so it does not sit on it. Sends nothing to the internet.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt847FKrY9LmwdZd6/0y8B4VtK8MhDf2ceWmxNnoavvo5pUCv0ySH/kiU++X5EOWX9H1V93kv0/zv+BRemHWuKrDSKXcOayoN5x3Jqd3zcveeHdYg70CmcHmjwtczIJuSolkA6lATlslASe/ERWETwNxzyknJhWLwftiW2bd1FTIE6spOgzLs3hKuL+Oy5uU95cswnHG9dgCvedpTzCEjWbhpJEYS2EW5zObhUYStNYKBmxXDONCAb/5YyvPGUzXjgAJj9RTIdQoe9MSpnADp46nWUpRDkd+gwBODLFH7lp1yzeAGiPeGZPnQWsB45YXca37aRxKgTGKDQc+d5Rdm0wIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "icons": {
+    "128": "icon.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://*.x.com/*",
+        "https://twitter.com/*",
+        "https://*.twitter.com/*",
+        "https://instagram.com/*",
+        "https://*.instagram.com/*",
+        "https://youtube.com/*",
+        "https://*.youtube.com/*",
+        "https://tiktok.com/*",
+        "https://*.tiktok.com/*"
+      ],
+      "js": [
+        "video.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
