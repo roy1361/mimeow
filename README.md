@@ -2,7 +2,9 @@
 
 # MiMeow
 
-A little cat that follows your mouse on the Mac. Modelled on my real cat, MiMeow.
+**A free cat that follows your mouse on the Mac.** MiMeow is an open-source desktop pet for macOS, in the spirit of Neko and oneko, drawn from my real cats.
+
+[See it move](https://heyhalo.tech/mimeow/)
 
 ## What it does
 
@@ -49,6 +51,16 @@ MiMeow and MiMei have four kittens. If you like the app, you can buy them some f
 - **Ethereum** (ETH or USDC on Ethereum or Base): `0xD75c5163024443A48270fd222e367c799a856aD4`
 
 Please check the network before you send. Bitcoin does not work with these addresses.
+
+## Questions
+
+**Which Macs does it work on?** Macs with Apple silicon (M1 or newer) and macOS 14 or newer. There is no Windows version, but you can open cat.html from the GitHub project in any browser to see the cat.
+
+**Does the cat get in the way?** You click straight through it. When you watch a video, it steps to the side, and you can hide it from the menu bar. Small or muted videos on X, Instagram, YouTube and TikTok need the optional extension for Brave or Chrome.
+
+**Is it like Neko or oneko?** It is the same idea: a cat that chases your cursor. Neko and oneko use small pixel pictures. MiMeow has a 3D skeleton inside, so it can turn any way and moves smoothly, and it looks like three real cats.
+
+**How do I remove it?** Choose Quit in the cat’s menu, then move MiMeow from the Applications folder to the Trash.
 
 ## Thanks
 
