@@ -41,6 +41,15 @@ For small or muted videos on X, Instagram, YouTube and TikTok, MiMeow needs an e
 
 MiMeow looks at the mouse position, clicks and scrolling. It never reads the keyboard. The extension only passes on where a video is on the page, not which video. Nothing is sent to the internet.
 
+## Feed the babies
+
+MiMeow and MiMei have four kittens. If you like the app, you can buy them some food with crypto:
+
+- **Solana** (SOL or USDC on Solana): `C8r7tfYpcQd6ufzD7bAq1DomJj8VzESf9NRsJbEV4QAN`
+- **Ethereum** (ETH or USDC on Ethereum or Base): `0xD75c5163024443A48270fd222e367c799a856aD4`
+
+Please check the network before you send. Bitcoin does not work with these addresses.
+
 ## Thanks
 
 Inspired by [Cat Cursor](https://catcursor.space). MiMeow is a separate project with its own code.
