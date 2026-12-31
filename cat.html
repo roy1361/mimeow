@@ -64,6 +64,9 @@ const COATS = {
   "MiMei": { fur: "#ebcda8", shade: "#d2ae86", paw: "#faecd9", eye: "#d99a45", outline: "#e3cdb4", pink: "#dba394", ears: ["#d9b48c", "#d9b48c"], tip: "#f8e6cf", tipFrom: 10, tailLength: 0.6,
     back: [...[0.1, 0.36, 0.62, 0.88].map(x => [x, 0, 0.05, 1.25, "#dfb88c"]), [0.6, Math.PI, 0.8, 1.2, "#faecd9"]],
     head: [[0, -0.4, 0.55, 0.3, "#faecd9"], [-0.26, 0.85, 0.07, 0.26, "#dcae7c"], [0, 0.88, 0.07, 0.28, "#dcae7c"], [0.26, 0.85, 0.07, 0.26, "#dcae7c"]] },
+  // A secret friend, an angel now. Only people who know the name can call
+  "Friend": { secret: "ZHVvZHVv", dog: true, halo: true, legs: 10, fur: "#2b2623", shade: "#5a4d44", muzzle: "#352e2a", paw: "#c48f5a", tan: true, eye: "#c97f38", lid: "#c9a88a", outline: "#cfc6bd", pink: "#8f6c5d",
+    head: [[-0.42, 0.86, 0.14, 0.08, "#8a5f3a"], [0.42, 0.86, 0.14, 0.08, "#8a5f3a"]] },
   "Black": { ring: true, fur: "#2b2a30", shade: "#36353d", paw: "#2b2a30", eye: "#f0b63f", lid: "#f0b63f", pink: "#36353d" },
   "Tuxedo": { ring: true, fur: "#2f2e35", shade: "#403f48", paw: "#ffffff", eye: "#a9d36b", lid: "#d9d7de", pink: "#c98d8b", bib: "#ffffff", head: [[0, -0.42, 0.42, 0.42, "#ffffff"], [0, 0.2, 0.11, 0.5, "#ffffff"]] },
   "White": { fur: "#f6f0e8", shade: "#ddd3c8", paw: "#f6f0e8", eye: "#74b5dd", outline: "#d9cdc1", pink: "#f3b9b1" },
@@ -100,6 +103,12 @@ function pose(name) {
   const t = cat.time, p = cat.phase, breathe = Math.sin(t * 2.2);
   if (name === "run") {                                        // gallop: front pair, then back pair
     const far = 15 + 8 * cat.gallop, foot = (base, shift) => [base + far * Math.cos(p + shift), Math.max(0, -Math.sin(p + shift)) * (8 + 4 * cat.gallop)];
+    if (C.dog) {                                               // a dog trots: front left with back right, then the other two
+      const stride = 12 + 7 * cat.gallop, late = 0.35 * cat.gallop, bounce = Math.cos(p * 2) * (0.9 + 0.7 * cat.gallop), sway = Math.sin(p);
+      const step = (base, shift) => [base + stride * Math.cos(p + shift), Math.max(0, -Math.sin(p + shift)) * (7 + 4 * cat.gallop)];
+      return { hip: [-14, 25 + bounce], chest: [13, 25.5 + bounce * 0.8], head: [23.5 + cat.gallop * 1.5, 39.5 - cat.gallop * 1.5 + Math.cos(p * 2 - 0.6) * 0.9],
+        feet: [step(13, 0), step(13, Math.PI), step(-13, Math.PI + late), step(-13, late)], tail: 0.45, curl: 0.06, sway: sway * 0.3, eye: 1, ears: 0.15 + 0.5 * cat.gallop + bounce * 0.03 };
+    }
     const b = Math.sin(p) * (0.8 + 0.6 * cat.gallop);
     return { hip: [-15 + b, 25 + b * 3], chest: [14 + b, 24.5 - b * 2.5], head: [25 + b, 38 - b * 1.5],
       feet: [foot(15, 0), foot(16, 0.6), foot(-13, Math.PI), foot(-14, Math.PI + 0.6)], tail: 0.4 - b * 0.2, curl: 0.07, sway: b * 0.2, eye: 1, ears: 0.35 + 0.65 * cat.gallop + b * 0.05 };      // the faster, the flatter the ears
@@ -182,9 +191,11 @@ function connect(dt) {
   body.before = body.shown; body.shown = now;
   [cat.spin, cat.roll, cat.tumble] = now.slice(SPIN);
 }
+const legLength = () => C.legs || SETTINGS.legLength;                 // dogs stand taller
 function showPose(a) {
-  const p = unflat(a), stand = clamp((p.hip[1] - 14) / 9, 0, 1), lift = SETTINGS.legLength * stand;
-  for (const part of [p.hip, p.chest, p.head]) { part[0] *= 0.9; part[1] += lift; }
+  const p = unflat(a), stand = clamp((p.hip[1] - 14) / 9, 0, 1), lift = legLength() * stand;
+  const front = C.dog ? Math.max(lift, legLength() * 0.55 * clamp((p.chest[1] - 17) / 6, 0, 1)) : lift;      // a sitting dog has straight front legs
+  for (const part of [p.hip, p.chest, p.head]) { part[0] *= 0.9; part[1] += part === p.hip ? lift : front; }
   for (const foot of p.feet) foot[0] *= 0.88;
   p.head[0] -= 3.5; p.head[1] += 1.5 * stand;                          // head sits upright on the neck
   if (Math.abs(wrap(p.roll)) < 0.3 && Math.abs(wrap(p.tumble)) < 0.3) for (const foot of p.feet) foot[1] = Math.max(0, foot[1]);   // paws never go under the floor
@@ -263,7 +274,11 @@ function track(m, t) {
   const h = T[i + 1] - T[i], x = (t - T[i]) / h, x2 = x * x, x3 = x2 * x;
   return P[i].map((a, c) => (2 * x3 - 3 * x2 + 1) * a + (x3 - 2 * x2 + x) * h * slope[c][i] + (3 * x2 - 2 * x3) * P[i + 1][c] + (x3 - x2) * h * slope[c][i + 1]);
 }
-function play(name) { if (cat.home) return wake(); cat.action = MOVES[name]; cat.mirror = Math.cos(cat.angle) >= 0 ? 1 : -1; cat.actionTime = 0; cat.still = 0; cat.restart = true; }
+function play(name) {
+  if (cat.home) return wake();
+  if (C.dog && MOVES[name].wash) name = "Chase tail";                    // only cats wash themselves
+  cat.action = MOVES[name]; cat.mirror = Math.cos(cat.angle) >= 0 ? 1 : -1; cat.actionTime = 0; cat.still = 0; cat.restart = true;
+}
 function stepMove(dt) {
   const m = cat.action; if (!m) return;
   cat.actionTime += dt; cat.still = 0;
@@ -355,9 +370,21 @@ function paintCat(cat3d, edge, between) {
   if (between) between();
   g.fillStyle = C.fur; g.fill(cat3d.outline);
   g.save(); g.clip(cat3d.outline); cat3d.parts.sort((a, b) => a.z - b.z); for (const part of cat3d.parts) part.draw(null, 0); g.restore();
+  if (C.halo) drawHalo(cat3d.head);
+}
+// A glowing ring that floats over the head, with a light that travels around it
+const HALO = { wide: 11.5, high: 5, above: 36, float: 1.4, thick: 2.5, glow: "255,214,110" };
+function drawHalo(head) {
+  const t = cat.time, x = head.x, y = head.y - HALO.above + Math.sin(t * 1.7) * HALO.float, breath = 0.85 + 0.15 * Math.sin(t * 2.3);
+  const ring = (width, paint, from = 0, to = TURN) => { g.strokeStyle = paint; g.lineWidth = width; g.beginPath(); g.ellipse(x, y, HALO.wide, HALO.high, Math.sin(t * 1.1) * 0.06, from, to); g.stroke(); };
+  g.save(); g.lineCap = "round";
+  for (const [width, alpha] of [[17, 0.07], [12.5, 0.12], [9, 0.2]]) ring(width, `rgba(${HALO.glow},${alpha * breath})`);
+  ring(HALO.thick + 2.4, "#fff"); ring(HALO.thick, "#ffc94a"); ring(HALO.thick * 0.45, "#ffe9a8");
+  const a = t * 1.5 % TURN; for (let i = 0; i < 5; i++) ring(HALO.thick * 0.6, `rgba(255,255,255,${0.25 + i * 0.15})`, a + i * 0.13, a + i * 0.13 + 0.16);
+  g.restore();
 }
 
-const tailWidth = i => 4.4 - (C.tailLength ? 1.1 : 2.7) * (i / 14) ** 0.8;
+const tailWidth = i => C.dog ? 3.6 + 2.6 * Math.sin(Math.PI * Math.min(1, i / 13) ** 0.8) - i * 0.12 : 4.4 - (C.tailLength ? 1.1 : 2.7) * (i / 14) ** 0.8;
 // Where is the elbow or knee? Two bones of equal length must reach from start to end
 function bendLeg(a, b, bone, way) {
   const df = b[0] - a[0], du = b[1] - a[1], d = Math.hypot(df, du) || 1, out = Math.sqrt(Math.max(0, bone * bone - d * d / 4)) * way;
@@ -385,11 +412,11 @@ function build(p) {
     const front = i < 2, side = i % 2 ? 6 : -6, top = front ? p.chest : p.hip;
     // Real joints. Front: shoulder, elbow, wrist, toe. Back: hip, knee, heel, toe.
     const start = [top[0] + (front ? 1 : 0), top[1] - 3], end = front ? [foot[0], foot[1] + 4.6] : [foot[0] - 0.8, foot[1] + 5.6];
-    const joint = bendLeg(start, end, (front ? 10 : 9.2) + SETTINGS.legLength / 2, front ? -1 : 1);                                         // elbows bend back, knees bend forward
+    const joint = bendLeg(start, end, (front ? 10 : 9.2) + legLength() / 2, front ? -1 : 1);                                         // elbows bend back, knees bend forward
     // The drawing arm also reaches sideways. For pushing, both arms do
     const reach = !front ? 0 : cat.push * (cat.pen.side * 0.8 + side * 0.22) + (i === cat.pen.paw ? cat.pencil * (cat.pen.side - side) * 0.7 : 0);
     const a = place(...start, side * 0.7), knee = place(...joint, side * 0.88 + reach * 0.45), heel = place(...end, side + reach * 0.9), toe = place(foot[0] + 1.6, foot[1] + SETTINGS.pawTip, side + reach);
-    const tip = SETTINGS.pawTip, w = front ? [8, 5.9, tip + 0.9, tip] : [9.6, 6.8, tip + 1.2, tip], line = [a, knee, heel, toe];
+    const tip = SETTINGS.pawTip, slim = C.dog ? 0.86 : 1, w = front ? [8, 5.9 * slim, (tip + 0.9) * slim, tip] : [9.6, 6.8 * slim, (tip + 1.2) * slim, tip], line = [a, knee, heel, toe];
     bones.push(Object.assign(line, { tint: i % 2 ? "#3aa7dd" : "#f0567d" }));
     legs.push([0, 1, 2].map(j => [line[j].x, line[j].y, line[j + 1].x - line[j].x, line[j + 1].y - line[j].y, w[j], w[j + 1] - w[j]]));
     parts.push({ leg: true, z: (a.z + heel.z) / 2 + (front ? 1 : 0), draw(color, grow) {
@@ -397,7 +424,7 @@ function build(p) {
       if (color) return leg(color, grow);
       thinLine(() => { skin([at(knee, w[1]), at(heel, w[2])], C.shade, 0.55); skin([at(heel, w[2]), at(toe, w[3])], C.shade, 0.55); });
       leg(C.fur, 0);                                                          // same fur as the body, so no seam
-      if (C.paw !== C.fur) { const paint = C.whiteLegs && front ? fadeIn(C.paw, a, knee, 0, 0.5) : fadeIn(C.paw, knee, heel, 0.45, 0.85); if (C.whiteLegs && front) skin([at(a, w[0]), at(knee, w[1])], paint, 1); skin([at(knee, w[1]), at(heel, w[2])], paint, 1.6); skin([at(heel, w[2]), at(toe, w[3])], paint, 1.6); }
+      if (C.paw !== C.fur) { const paint = C.whiteLegs && front ? fadeIn(C.paw, a, knee, 0, 0.5) : C.tan ? fadeIn(C.paw, knee, heel, -0.0, 0.6) : fadeIn(C.paw, knee, heel, 0.45, 0.85); if (C.whiteLegs && front) skin([at(a, w[0]), at(knee, w[1])], paint, 1); skin([at(knee, w[1]), at(heel, w[2])], paint, 1.6); skin([at(heel, w[2]), at(toe, w[3])], paint, 1.6); }
     }});
   });
 
@@ -428,7 +455,7 @@ function build(p) {
   const headZ = h0.z + 3;
   parts.push({ z: Math.min(mid, headZ) - 0.1, draw(color, grow) { skin([at(chest, 10), at(h0, 9.5)], color || C.fur, grow); } });   // neck
   parts.push({ z: mid, draw(color, grow) {
-    skin([at(hip, 12), at(chest, 10.8)], color || C.fur, grow);
+    skin([at(hip, C.dog ? 10.6 : 12), at(chest, 10.8)], color || C.fur, grow);
     if (color) return;
     const chestFacing = direction(1, 0, 0).z;
     if (C.bib && !C.bigBib && chestFacing > 0) { g.globalAlpha = clamp(chestFacing * 4, 0, 1); skin([at(place(p.chest[0] + 4, p.chest[1] - 1, 0), 7), at(place(p.chest[0] + 3, p.chest[1] - 6, 0), 5)], C.bib); g.globalAlpha = 1; }
@@ -454,9 +481,18 @@ function build(p) {
     outer: [onHead(3.5, 8, 1.5 * e, 5), onHead(1, 3, 10 * e, 4.5), onHead(-6, 5, 6 * e, 5), onEar(-1.5, 25.5, 8.8, 1.1, e)],
     inner: [onEar(3.2, 12.6, 5.8, 1.3, e), onEar(2.4, 10.8, 9.2, 1.2, e), onEar(-0.3, 20.8, 8.6, 0.6, e)] })).sort((a, b) => a.z - b.z);
   for (const ear of ears) bones.push(Object.assign([h0, onHead(-1, 10, 6.5 * ear.e), ear.outer[3]], { tint: "#52c98b" }));
+  // A dog has a long snout with a nose, and lets its tongue hang out while it is awake
+  const awake = clamp(p.eye * 1.4 - 0.3, 0, 1), snout = C.dog && [onHead(7, -7, 0, 6), onHead(18.5, -7.6, 0, 4.8)], tongue = C.dog && awake > 0.1 && [onHead(15.5, -10, 0, 2.6), onHead(16.5, -10 - 7 * awake, 0, 2.7)];
+  const drawSnout = () => {
+    if (tongue) { skin(tongue, "#e98f95"); g.strokeStyle = "#cf6f78"; g.lineWidth = 0.7; g.beginPath(); g.moveTo(tongue[0].x, tongue[0].y); g.lineTo(tongue[1].x, tongue[1].y); g.stroke(); }
+    thinLine(() => skin(snout, fadeIn(C.shade, snout[0], snout[1], 0.15, 0.7), 0.9)); skin(snout, C.fur, -0.2); skin(snout, fadeIn(C.muzzle, snout[0], snout[1], 0, 0.8), -0.2);
+    const nose = onHead(21.8, -5.6, 0), side = Math.sqrt(Math.max(0.35, 1 - headDir(1, 0, 0).x ** 2));
+    g.fillStyle = "#0e0c0c"; g.beginPath(); g.ellipse(nose.x, nose.y, 3.6 * side, 2.7, 0, 0, 7); g.fill(); g.fillStyle = "rgba(255,255,255,.55)"; g.beginPath(); g.ellipse(nose.x - 0.9 * side, nose.y - 1, 1.1 * side, 0.6, 0, 0, 7); g.fill();
+  };
   const head = [onHead(0, 1.5, -2.6, 11.2), onHead(0, 1.5, 2.6, 11.2), onHead(1.2, -2.6, -2.4 - (C.cheeks || 0), 10.4), onHead(1.2, -2.6, 2.4 + (C.cheeks || 0), 10.4)];
   parts.push({ z: headZ, draw(color, grow) {
-    if (color) { for (const ear of ears) skin(ear.outer, color, grow); skin(head, color, grow); return; }
+    if (color) { for (const ear of ears) skin(ear.outer, color, grow); skin(head, color, grow); if (snout) skin(snout, color, grow); return; }
+    const looksAway = headDir(1, 0, 0).z < -0.15; if (snout && looksAway) drawSnout();
     thinLine(() => skin([head[2], head[3]].map(c => ({ ...c, y: c.y + 0.9 })), C.shade));      // under the chin
     for (const ear of ears) skin(ear.outer, C.fur);
     skin(head, C.fur);
@@ -465,14 +501,16 @@ function build(p) {
       const facing = headDir(1, 0, 0.35 * ear.e).z;
       if (facing > 0.2) { g.globalAlpha = clamp((facing - 0.2) * 5, 0, 1) * clamp(1.25 - fold * 1.5, 0, 1); skin(ear.inner, C.pink); g.globalAlpha = 1; }
     }
-    if (!color) face(p, onHead, headDir);
+    face(p, onHead, headDir);
+    if (snout && !looksAway) drawSnout();
   }});
   // The same skeleton as simple tubes: the torso (with neck and head), and limbs that grow out of it
   const tube = (a, b, ra, rb) => [a.x, a.y, b.x - a.x, b.y - a.y, ra, rb - ra];
-  const torso = [[tube(hip, chest, 11.2, 10)], [tube(chest, h0, 9, 8.6)], [tube(head[0], head[1], 11.2, 11.2), tube(head[2], head[3], 10.4, 10.4)]];
+  const torso = [[tube(hip, chest, C.dog ? 9.8 : 11.2, 10)], [tube(chest, h0, 9, 8.6)], [tube(head[0], head[1], 11.2, 11.2), tube(head[2], head[3], 10.4, 10.4)]];
   const limbs = [...legs, ...ears.map(e => { const root = onHead(-0.5, 5, 5.2 * e.e); return [tube(root, e.outer[3], 8.6, 1.2)]; }),
     [0, 2, 4, 6, 8, 10, 12].map(i => tube(tail[i], tail[i + 2], tailWidth(i), tailWidth(i + 2)))];
-  return { outline: smoothSkin(torso, limbs), parts, bones, head: h0, mouth: onHead(11.6, -5, 0), paw: place(37, 3, p.feet[0][0] > p.feet[1][0] + 5 ? -6 : p.feet[1][0] > p.feet[0][0] + 5 ? 6 : 0) };
+  if (snout) limbs.push([tube(snout[0], snout[1], 6, 4.8)]); if (tongue) limbs.push([tube(tongue[0], tongue[1], 2.6, 2.7)]);
+  return { outline: smoothSkin(torso, limbs), parts, bones, head: h0, mouth: C.dog ? onHead(19, -10, 0) : onHead(11.6, -5, 0), paw: place(37, 3, p.feet[0][0] > p.feet[1][0] + 5 ? -6 : p.feet[1][0] > p.feet[0][0] + 5 ? 6 : 0) };
 }
 
 // Face details sit on the round head and get thinner as they turn away
@@ -486,13 +524,14 @@ function face(p, onHead, headDir) {
   for (const [az, el, w, h, tint] of C.head) patch(tint, (c, n) => spot(az + w * c, el + h * n));
   const open = clamp(p.eye * (1 - cat.blink), 0, 1.15);
   for (const e of [-1, 1]) {
-    const s = spot(0.42 * e, -0.06); if (s.show < 0.02) continue;
+    const s = C.dog ? spot(0.5 * e, 0.36) : spot(0.42 * e, -0.06), k = C.dog ? 0.92 : 1; if (s.show < 0.02) continue;
     if (p.happy > 0.5) { g.strokeStyle = C.lid || C.pupil; g.lineWidth = 1.7; g.lineCap = "round"; g.beginPath(); g.ellipse(s.x, s.y + 1.5, 3.4 * s.thin, 2.8, lean, Math.PI + 0.25, TURN - 0.25); g.stroke(); }
     else if (open > 0.25) {
-      oval(s, C.ring ? 3.6 : 4, (C.ring ? 3.8 : 4.6) * open, C.eye); oval({ ...s, x: s.x + gaze.x * s.thin, y: s.y + gaze.y }, C.ring ? 2.6 : 2.9, (C.ring ? 2.8 : 3.4) * open, C.ring ? C.fur : C.pupil);
+      oval(s, (C.ring ? 3.6 : 4) * k, (C.ring ? 3.8 : 4.6) * k * open, C.eye); oval({ ...s, x: s.x + gaze.x * s.thin, y: s.y + gaze.y }, (C.ring ? 2.6 : 2.9) * k * (C.dog ? 0.8 : 1), (C.ring ? 2.8 : 3.4) * k * (C.dog ? 0.8 : 1) * open, C.ring ? C.fur : C.pupil);
+      if (C.dog) oval({ ...s, x: s.x + gaze.x * s.thin - 0.8, y: s.y + gaze.y - 1.1 }, 0.8, 0.8 * open, "#fff");
     } else { g.strokeStyle = C.lid || C.pupil; g.lineWidth = 1.5; g.lineCap = "round"; g.beginPath(); g.ellipse(s.x, s.y, 3.2 * s.thin, 1.9, lean, 0.2, Math.PI - 0.2); g.stroke(); }
   }
-  if (p.mouth > 0.1 && !(cat.action && cat.action.wash) && headDir(1, 0, 0).z > -0.2) {                     // the mouth only shows for a meow
+  if (p.mouth > 0.1 && !C.dog && !(cat.action && cat.action.wash) && headDir(1, 0, 0).z > -0.2) {                     // the mouth only shows for a meow
     const fx = headDir(1, 0, 0).x, m = onHead(11.4, -5.5, 0);
     g.fillStyle = "#8d4a50"; g.beginPath(); g.ellipse(m.x, m.y + 1, 2.2 * Math.sqrt(Math.max(0.15, 1 - fx * fx)), 2.7 * p.mouth, lean, 0, 7); g.fill();
   }
@@ -531,7 +570,7 @@ function extras(head, paw) {
   if (m.bubble) {
     const k = clamp(t / 0.12, 0, 1) * clamp((1.05 - t) / 0.12, 0, 1); g.save(); g.translate(head.x + 14, head.y - 32); g.scale(k, k);
     g.fillStyle = "#fff"; g.strokeStyle = C.pupil; g.lineWidth = 1.3; g.beginPath(); g.ellipse(14, -5, 21, 9.5, 0, 0.75 * Math.PI, 2.62 * Math.PI); g.lineTo(-6, 9); g.closePath(); g.fill(); g.stroke();
-    g.fillStyle = C.pupil; g.font = "800 9px ui-rounded, sans-serif"; g.textAlign = "center"; g.fillText("MEOW!", 14, -1.8); g.restore();
+    g.fillStyle = C.pupil; g.font = "800 9px ui-rounded, sans-serif"; g.textAlign = "center"; g.fillText(C.dog ? "WOOF!" : "MEOW!", 14, -1.8); g.restore();
   }
   g.globalAlpha = 1;
 }
@@ -618,12 +657,12 @@ const squash = () => { for (const c of [bed.back, bed.front]) c.animate([{ trans
 
 // ---------- A video plays under the mouse: step aside, come back when the mouse moves ----------
 const ASIDE = { speed: 650, wake: 6, near: 5, patience: 6, wait: 1.2, pause: 1.8, stroll: 230, hide: 12 };       // pixels per second; pixels the mouse must move; seconds
-const GAMES = ["Yarn ball", "Wash"];                                // from last to first: wash while waiting, then the ball, then bed
+const GAMES = ["Yarn ball", "Wash"], DOG_GAMES = ["Yarn ball", "Chase tail"];      // from last to first: wash while waiting, then the ball, then bed
 // edge = full screen: only peek in from the side, no games, and later leave the film alone completely
 function stepAside(x, y, face, edge = false) {
   if (cat.home || cat.held) return;
   if (cat.aside && cat.aside.phase !== "back" && Math.hypot(cat.aside.asked.x - x, cat.aside.asked.y - y) < 20) return;
-  cat.aside = { x, y, asked: { x, y }, face, edge, phase: "go", since: cat.time, at: { ...pointer }, next: 0, games: [...GAMES] }; cat.rolling = false;
+  cat.aside = { x, y, asked: { x, y }, face, edge, phase: "go", since: cat.time, at: { ...pointer }, next: 0, games: [...(C.dog ? DOG_GAMES : GAMES)] }; cat.rolling = false;
 }
 // Nobody touched the mouse for a while: walk to bed. It comes back as soon as the mouse moves
 let idle = 0;
@@ -921,18 +960,20 @@ window.mimeow = {
 };
 addEventListener("contextmenu", e => e.preventDefault());
 addEventListener("wheel", scroll, { passive: true });
-addEventListener("keydown", e => { if (!e.repeat && !e.metaKey && !e.ctrlKey && cat.action !== MOVES.Meow) play("Meow"); });
+let typed = "";                                                   // in the browser: type the name of the secret friend
+addEventListener("keydown", e => { if (!APP && /^[a-z]$/i.test(e.key)) { typed = (typed + e.key.toLowerCase()).slice(-6); const friend = Object.keys(COATS).find(n => COATS[n].secret === btoa(typed)); if (friend) choose(friend); }
+  if (!e.repeat && !e.metaKey && !e.ctrlKey && cat.action !== MOVES.Meow) play("Meow"); });
 // One small sitting cat per coat, drawn with the same code
 function portrait(name) {
   const box = document.createElement("canvas"), d = 2, keep = [C, cat.angle, cat.look, cat.spin, cat.roll, cat.tumble]; box.width = 54 * d; box.height = 58 * d; box.style = "width:54px;height:58px;position:static;display:block";
-  gaze.x = gaze.y = 0; g = box.getContext("2d"); g.scale(d, d); g.translate(31, 51); g.scale(0.78, 0.78);
+  gaze.x = gaze.y = 0; g = box.getContext("2d"); g.scale(d, d); if (COATS[name].halo) { g.translate(31, 55); g.scale(0.52, 0.52); } else { g.translate(31, 51); g.scale(0.78, 0.78); }
   C = COATS[name]; cat.angle = 1.2; cat.look = 0; cat.spin = cat.roll = cat.tumble = 0;
   paintCat(build(showPose(flat(pose("sit")))), 2.8);
   g = screen; [C, cat.angle, cat.look, cat.spin, cat.roll, cat.tumble] = keep; return box;
 }
 const coatBox = document.getElementById("coats");
-function choose(name) { C = COATS[name]; for (const b of coatBox.children) b.setAttribute("aria-pressed", b.dataset.name === name); try { localStorage.coat = name; } catch {} }
-for (const name in COATS) { const b = document.createElement("button"); b.dataset.name = name; b.append(portrait(name), name); b.onclick = () => { choose(name); b.blur(); }; coatBox.append(b); }
+function choose(name) { C = COATS[name]; if (C.dog && cat.action && cat.action.wash) cat.action = null; for (const b of coatBox.children) b.setAttribute("aria-pressed", b.dataset.name === name); try { localStorage.coat = name; } catch {} }
+for (const name in COATS) { if (COATS[name].secret) continue; const b = document.createElement("button"); b.dataset.name = name; b.append(portrait(name), name); b.onclick = () => { choose(name); b.blur(); }; coatBox.append(b); }
 layoutBed();
 let saved; try { saved = localStorage.coat; } catch {} choose(COATS[saved] ? saved : "MiMeow");
 for (const name in MOVES) { const b = document.createElement("button"); b.textContent = name; b.onclick = () => { play(name); b.blur(); }; document.getElementById("moves").append(b); }

@@ -299,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         menu.removeAllItems()
         menu.addItem(item("Settings…", #selector(openSettings)))
         menu.addItem(.separator())
-        menu.addItem(submenu("Coat", CatSettings.coats.map { name in let i = item(name, #selector(pickCoat)); i.state = name == coat ? .on : .off; return i }))
+        menu.addItem(submenu("Coat", settings.allCoats.map { name in let i = item(CatSettings.title(of: name), #selector(pickCoat)); i.representedObject = name; i.state = name == coat ? .on : .off; return i }))
         if !settingsWindow.isOpen, !paused, atHome || (bedChoice != "none" && !fullScreen) { menu.addItem(item(atHome ? "Wake Up" : "Go to Bed", #selector(toggleHome))) }
         menu.addItem(item(paused ? "Show MiMeow" : "Hide MiMeow", #selector(togglePause)))
         menu.addItem(.separator())
@@ -310,7 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem { let i = NSMenuItem(title: title, action: nil, keyEquivalent: ""), m = NSMenu(); items.forEach(m.addItem); i.submenu = m; return i }
 
     @objc private func togglePause() { paused.toggle(); paused ? pause() : resume() }
-    @objc private func pickCoat(_ sender: NSMenuItem) { settings.coat = sender.title }
+    @objc private func pickCoat(_ sender: NSMenuItem) { if let name = sender.representedObject as? String { settings.coat = name } }
     @objc private func openSettings() { settingsWindow.show() }
 
     // The big cat stays away while the settings are open, so it is never in front of them

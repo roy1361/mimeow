@@ -52,6 +52,10 @@ MiMeow and MiMei have four kittens. If you like the app, you can buy them some f
 
 Please check the network before you send. Bitcoin does not work with these addresses.
 
+## A secret friend
+
+Someone else lives in this app. Do you know his name? Type it in Settings, under **Secret code**.
+
 ## Questions
 
 **Which Macs does it work on?** Macs with Apple silicon (M1 or newer) and macOS 14 or newer. There is no Windows version, but you can open cat.html from the GitHub project in any browser to see the cat.

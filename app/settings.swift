@@ -8,6 +8,8 @@ import ServiceManagement
 final class CatSettings {
     static let coats = ["MiMeow", "DaMewo", "MiMei", "Black", "Tuxedo", "White", "Orange tabby", "Brown tabby", "Grey tabby", "Calico", "Siamese", "Blue-grey"]
     static let realCats = 3                                   // the first ones are drawn from photos
+    static let friend = "Friend"                              // a secret dog: barks, and does not wash itself
+    static let friendName = Data(base64Encoded: "RHVvRHVv").flatMap { String(data: $0, encoding: .utf8) } ?? friend      // the code, not readable here on purpose
     static let moves = ["Meow", "Purr", "Stretch", "Roll", "Wash", "Yarn ball", "Chase tail", "Play on back", "Both paws"]
     static let beds = [("Left corner", "left"), ("Right corner", "right"), ("No bed", "none")]
     static let never = 1_000_000.0                            // seconds; long enough to never happen
@@ -21,6 +23,7 @@ final class CatSettings {
     @ObservationIgnored private let store = UserDefaults.standard
 
     var coat: String { didSet { store.set(coat, forKey: "coat"); changed() } }
+    private(set) var friendIsHere: Bool { didSet { store.set(friendIsHere, forKey: "friendIsHere") } }
     var bed: String { didSet { store.set(bed, forKey: "bed"); changed() } }
     private(set) var size: Double { didSet { store.set(size, forKey: "size"); changed() } }
     var percent: Double {
@@ -37,7 +40,8 @@ final class CatSettings {
 
     init() {
         let saved = store.string(forKey: "coat") ?? "", savedBed = store.string(forKey: "bed") ?? ""
-        coat = Self.coats.contains(saved) ? saved : Self.coats[0]
+        let here = store.bool(forKey: "friendIsHere"); friendIsHere = here
+        coat = Self.coats.contains(saved) || (here && saved == Self.friend) ? saved : Self.coats[0]
         bed = Self.beds.contains { $0.1 == savedBed } ? savedBed : "right"
         size = store.object(forKey: "size") as? Double ?? Self.normalSize
         let time = { [store] (key: String, choices: [Double], usual: Double) in (store.object(forKey: key) as? Double).flatMap { choices.contains($0) ? $0 : nil } ?? usual }
@@ -45,6 +49,16 @@ final class CatSettings {
         bedAfter = time("bedAfter", Self.bedTimes, 20); videoAfter = time("videoAfter", Self.videoTimes, 2)
     }
 
+    var realAnimals: [String] { Self.coats.prefix(Self.realCats) + (friendIsHere ? [Self.friend] : []) }
+    var allCoats: [String] { realAnimals + Self.coats.dropFirst(Self.realCats) }
+    static func title(of coat: String) -> String { coat == friend ? friendName : coat }
+    /// The right code calls the secret friend. Capitals and spaces do not matter
+    func use(code: String) -> Bool {
+        guard code.filter({ !$0.isWhitespace }).lowercased() == Self.friendName.lowercased() else { return false }
+        friendIsHere = true; coat = Self.friend; return true
+    }
+    var isDog: Bool { coat == Self.friend }
+    var movesForCoat: [String] { isDog ? Self.moves.filter { $0 != "Wash" } : Self.moves }
     var timesCode: String { "mimeow.times(\(sitAfter), \(sleepAfter), \(bedAfter))" }
 
     func setOpensAtLogin(_ on: Bool) {
@@ -120,6 +134,8 @@ struct SettingsView: View {
     @Bindable var settings: CatSettings
     let preview: PreviewCat
     @Environment(\.colorScheme) private var scheme
+    @State private var code = ""
+    @State private var codeAnswer: String?
     private static let columns = [GridItem(.adaptive(minimum: 84), spacing: 6)]
 
     var body: some View {
@@ -145,7 +161,7 @@ struct SettingsView: View {
 
     private var choices: some View {
         Form {
-            Section("Real cats") { grid(CatSettings.coats.prefix(CatSettings.realCats)) }
+            Section("Drawn from real photos") { grid(settings.realAnimals[...]) }
             Section("More coats") { grid(CatSettings.coats.dropFirst(CatSettings.realCats)) }
             Section {
                 LabeledContent("Size") {
@@ -155,7 +171,7 @@ struct SettingsView: View {
                     }
                 }
                 Picker("Bed", selection: $settings.bed) { ForEach(CatSettings.beds, id: \.1) { Text($0.0).tag($0.1) } }
-                LabeledContent("Try a move") { Menu("Choose") { ForEach(CatSettings.moves, id: \.self) { move in Button(move) { preview.play(move) } } }.fixedSize() }
+                LabeledContent("Try a move") { Menu("Choose") { ForEach(settings.movesForCoat, id: \.self) { move in Button(settings.isDog && move == "Meow" ? "Woof" : move) { preview.play(move) } } }.fixedSize() }
             }
             Section {
                 time("Sit down after", $settings.sitAfter, CatSettings.sitTimes)
@@ -166,6 +182,13 @@ struct SettingsView: View {
             Section {
                 Toggle("Open at login", isOn: Binding(get: { settings.opensAtLogin }, set: { settings.setOpensAtLogin($0) }))
                 if let problem = settings.loginProblem { Text(problem).font(.callout).foregroundStyle(.red) }
+            }
+            Section {
+                HStack {
+                    TextField("Secret code", text: $code, prompt: Text("Type a name")).onSubmit(tryCode)
+                    Button("Enter", action: tryCode).disabled(code.isEmpty)
+                }
+                if let codeAnswer { Text(codeAnswer).font(.callout).foregroundStyle(.secondary) }
             } footer: {
                 Text("The cat on your screen waits until you close this window.").font(.callout).foregroundStyle(.secondary)
             }
@@ -173,6 +196,10 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
+    private func tryCode() {
+        codeAnswer = settings.use(code: code) ? "\(CatSettings.friendName) is here!" : "Nobody came. Try another name."
+        code = ""
+    }
     private func time(_ title: String, _ value: Binding<Double>, _ choices: [Double]) -> some View {
         Picker(title, selection: value) { ForEach(choices, id: \.self) { Text(Self.name(of: $0)).tag($0) } }
     }
@@ -190,7 +217,7 @@ struct SettingsView: View {
         return Button { settings.coat = name } label: {
             VStack(spacing: 2) {
                 Group { if let picture = preview.portraits[name] { Image(nsImage: picture).resizable().scaledToFit() } else { Color.clear } }.frame(width: 54, height: 58)
-                Text(name).font(.callout).lineLimit(1).minimumScaleFactor(0.8)
+                Text(CatSettings.title(of: name)).font(.callout).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 6)
             .background(ground.opacity(chosen ? 0.9 : 0.35), in: .rect(cornerRadius: 9))
