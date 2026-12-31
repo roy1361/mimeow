@@ -1,0 +1,40 @@
+# Builds MiMeow for Windows and tries it on a real Windows computer
+name: Windows
+on:
+  push: { paths: ["windows/**", "cat.html", ".github/workflows/windows.yml"] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults: { run: { working-directory: windows } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: windows/package-lock.json }
+      - run: npm ci
+      - run: npm test
+      - name: Act like a person
+        run: npx electron .
+        env: { MIMEOW_TEST: "${{ github.workspace }}\\windows\\dist\\pictures" }
+        timeout-minutes: 4
+      - run: npm run build
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - name: Install it and look
+        shell: pwsh
+        run: |
+          Start-Process dist\MiMeow-Setup.exe -ArgumentList '/S' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\mimeow\MiMeow.exe"
+          if (!(Test-Path $exe)) { throw "MiMeow was not installed" }
+          Start-Process $exe; Start-Sleep 8
+          if (!(Get-Process MiMeow -ErrorAction SilentlyContinue)) { throw "MiMeow is not running" }
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $i.Save("$pwd\dist\pictures\8-installed.png")
+          Get-Process MiMeow | Measure-Object WorkingSet64 -Sum | ForEach-Object { "Memory: $([math]::Round($_.Sum / 1MB)) MB" }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: pictures, path: windows/dist/pictures }
+      - uses: actions/upload-artifact@v4
+        with: { name: MiMeow-Setup, path: windows/dist/MiMeow-Setup.exe, if-no-files-found: error }

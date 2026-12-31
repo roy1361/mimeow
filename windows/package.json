@@ -1,0 +1,27 @@
+{
+  "name": "mimeow",
+  "productName": "MiMeow",
+  "version": "1.0.0",
+  "description": "A little cat that follows your mouse",
+  "author": "MiMeow",
+  "license": "MIT",
+  "homepage": "https://heyhalo.tech/mimeow/",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "build": "electron-builder --win --x64 --publish never"
+  },
+  "dependencies": { "koffi": "3.6.0" },
+  "devDependencies": { "electron": "45.8.3", "electron-builder": "26.18.0" },
+  "build": {
+    "appId": "tech.heyhalo.mimeow",
+    "productName": "MiMeow",
+    "files": ["src/**/*"],
+    "extraResources": [{ "from": "../cat.html", "to": "cat.html" }, { "from": "../mimeow.png", "to": "mimeow.png" }],
+    "electronLanguages": ["en-US"],
+    "win": { "target": ["nsis"], "icon": "../mimeow.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "artifactName": "MiMeow-Setup.exe", "createDesktopShortcut": false, "deleteAppDataOnUninstall": true }
+  }
+}

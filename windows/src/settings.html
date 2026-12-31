@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>MiMeow Settings</title>
+<style>
+  :root { color-scheme: light dark; --page: #f3f3f3; --card: #fbfbfb; --line: #e3e3e3; --ink: #1b1b1b; --soft: #5f5f5f; --play: #ccd6db; --tile: #e4eaed; --accent: #0067c0; }
+  @media (prefers-color-scheme: dark) { :root { --page: #202020; --card: #2b2b2b; --line: #1d1d1d; --ink: #fff; --soft: #c0c0c0; --play: #3d4a54; --tile: #313a41; --accent: #4cc2ff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template-columns: 1fr 360px; background: var(--page); color: var(--ink); font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; user-select: none; overflow: hidden; }
+  #play { position: relative; background: var(--play); } #play iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; color-scheme: normal; }
+  #play p { position: absolute; top: 14px; left: 0; right: 0; margin: 0; text-align: center; pointer-events: none; color: var(--soft); }
+  main { overflow-y: auto; padding: 6px 18px 22px; border-left: 1px solid var(--line); }
+  h2 { font-size: 14px; font-weight: 600; margin: 18px 0 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 0 14px; } .card + .card { margin-top: 12px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; } .row + .row { border-top: 1px solid var(--line); }
+  .coats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .coats button { display: grid; justify-items: center; gap: 2px; padding: 7px 2px; border: 2px solid transparent; border-radius: 7px; background: var(--tile); font-size: 13px; } .coats button[aria-pressed=true] { border-color: var(--accent); }
+  .coats img { width: 54px; height: 58px; }
+  button, select, input { font: inherit; color: inherit; } select, .card button, .card input[type=text] { height: 32px; border: 1px solid var(--line); border-radius: 5px; background: var(--page); padding: 0 10px; } .card input[type=text] { width: 130px; user-select: text; }
+  input[type=range] { width: 130px; } input { accent-color: var(--accent); } input[type=checkbox] { width: 18px; height: 18px; } .size { display: flex; gap: 10px; align-items: center; } output { width: 42px; text-align: right; color: var(--soft); }
+  small { display: block; margin: 8px 2px 0; font-size: 13px; color: var(--soft); } :focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; } #answer:empty { display: none; } #answer { padding-bottom: 12px; margin: 0; }
+</style>
+<div id="play"><iframe id="preview" src="preview.html" title="The cat to try"></iframe><p>Move your mouse in here to try the cat</p></div>
+<main>
+  <h2>Drawn from real photos</h2><div class="coats" id="real"></div>
+  <h2>More coats</h2><div class="coats" id="more"></div>
+  <h2>The cat</h2>
+  <div class="card">
+    <label class="row">Size <span class="size"><input id="size" type="range" step="0.05"><output id="percent"></output></span></label>
+    <label class="row">Bed <select id="bed"><option value="left">Left corner</option><option value="right">Right corner</option><option value="none">No bed</option></select></label>
+    <label class="row">Try a move <select id="moves"></select></label>
+  </div>
+  <h2>When the mouse rests</h2>
+  <div class="card">
+    <label class="row">Sit down after <select id="sitAfter"></select></label>
+    <label class="row">Fall asleep after <select id="sleepAfter"></select></label>
+    <label class="row">Walk to bed after <select id="bedAfter"></select></label>
+    <label class="row">Move off a video after <select id="videoAfter"></select></label>
+  </div>
+  <h2>More</h2>
+  <div class="card"><label class="row">Open when Windows starts <input id="login" type="checkbox"></label></div>
+  <form class="card" id="secret"><div class="row"><label for="code">Secret code</label><span><input id="code" type="text" placeholder="Type a name" autocomplete="off" spellcheck="false"> <button>Enter</button></span></div><small id="answer" role="status"></small></form>
+  <small>The cat on your screen waits until you close this window.</small>
+</main>
+<script src="settings.js"></script>
+</html>

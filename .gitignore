@@ -4,3 +4,5 @@ old-*
 good-v15.html
 long-legs-v5.html
 *.pem
+windows/node_modules/
+windows/dist/
