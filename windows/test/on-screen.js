@@ -48,12 +48,13 @@ async function settingsWork({ store, showSettings, settings }) {
   check("settings open", await until(() => inside("document.body?.dataset.ready === 'yes'").catch(() => false), 8000));
   check("12 coats with pictures", await inside("[...document.querySelectorAll('.coats img')].filter(i => i.naturalWidth > 0).length") === 12);
   await inside("[...document.querySelectorAll('.coats button')].find(b => b.textContent === 'Calico').click()"); check("choosing a coat", await until(() => store.now.coat === "Calico") && await until(() => inside("document.querySelector('.coats [aria-pressed=true]').textContent === 'Calico'")));
+  // Pictures first: they are public on GitHub, and the friend must stay a secret
+  fs.writeFileSync(path.join(OUT, "6-settings.png"), (await w.webContents.capturePage()).toPNG());
+  await inside("document.querySelector('main').scrollTo(0, 9999)"); await wait(200); fs.writeFileSync(path.join(OUT, "7-settings-end.png"), (await w.webContents.capturePage()).toPNG());
   const type = text => inside(`document.getElementById("code").value = ${JSON.stringify(text)}; document.getElementById("secret").requestSubmit(); new Promise(r => setTimeout(() => r(document.getElementById("answer").textContent), 400))`);
   check("a wrong code", (await type("dog")).startsWith("Nobody") && store.now.coat === "Calico"); await type(require("../src/choices").title("Friend")); check("the right code", store.now.coat === "Friend" && await inside("document.querySelectorAll('.coats img').length") === 13);
   await inside("document.getElementById('moves').value = 'Stretch'; document.getElementById('moves').onchange()"); await wait(700); check("trying a move", await inside("!!frame.contentWindow.eval('cat.action')"));
-  fs.writeFileSync(path.join(OUT, "6-settings.png"), (await w.webContents.capturePage()).toPNG());
-  await inside("document.querySelector('main').scrollTo(0, 9999)"); await wait(200); fs.writeFileSync(path.join(OUT, "7-settings-end.png"), (await w.webContents.capturePage()).toPNG());
-  w.close(); await wait(300);
+  store.change({ coat: "MiMeow", friendIsHere: false }); w.close(); await wait(300);
 }
 async function run(parts) {
   const { app, follower, store } = parts, errors = []; fs.mkdirSync(OUT, { recursive: true });

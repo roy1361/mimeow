@@ -24,6 +24,7 @@ jobs:
       - name: Install it and look
         shell: pwsh
         run: |
+          Remove-Item "$env:APPDATA\MiMeow" -Recurse -Force -ErrorAction SilentlyContinue      # like a new user
           Start-Process dist\MiMeow-Setup.exe -ArgumentList '/S' -Wait
           $exe = "$env:LOCALAPPDATA\Programs\mimeow\MiMeow.exe"
           if (!(Test-Path $exe)) { throw "MiMeow was not installed" }
