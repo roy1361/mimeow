@@ -85,8 +85,8 @@ class Follower {
   area() { const b = this.display.bounds, w = this.display.workArea; return { x: b.x, y: b.y, width: w.x + w.width - b.x, height: w.y + w.height - b.y }; }
   screensChanged() { this.display = this.mouse = null; }
 
-  // A dragged window changes its place
-  isCarrying() { return native.fileIsDragged() || (!!this.grabbed && !same(this.grabbed.frame, native.windowRect(this.grabbed.id))); }
+  // Apps with their own title bar may not say that they move, but their place changes
+  isCarrying() { const w = this.grabbed; return native.fileIsDragged() || (!!w && (native.isMoving(w.id) || !same(w.frame, native.windowRect(w.id)))); }
   // The bed would be in the way of a full-screen film, so it hides there
   checkFullScreen() {
     const front = native.front(), now = !!front && covers(screen.screenToDipRect(null, front.frame), this.display.bounds);
